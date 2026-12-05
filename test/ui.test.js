@@ -223,7 +223,7 @@ fs.mkdirSync('/tmp/pcshots', { recursive: true });
   // ---- a new business signs up from the sign-in page
   pg = await newPage(390, 844);
   await pg.goto(base + '/#/login'); await pg.waitForSelector('#swm');
-  ok('sign-in page offers "New business? Create your account"', (await pg.textContent('#swm')).includes('New business'));
+  ok('sign-in page offers "Subscribe and set up your account"', (await pg.textContent('#swm')).includes('Subscribe and set up your account'));
   await pg.click('#swm'); await pg.waitForSelector('#bz');
   await pg.fill('#bz', 'Sunrise Studio'); await pg.fill('#nm', 'Meera'); await pg.fill('#un', 'meera.owner'); await pg.fill('#pw', 'meerapass1'); await pg.click('button[type=submit]');
   await pg.waitForSelector('.top');

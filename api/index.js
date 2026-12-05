@@ -156,7 +156,7 @@ const PLANS = { basic: { name: 'Basic', month: 1000, year: 10000 }, api: { name:
 async function billingOf(u) {
   if (!u.orgId || u.orgId === 'main' || u.orgId === DEMO_ORG || u.demo) return { state: 'exempt' };
   const s = await db.get('settings', 'main');
-  if (s && s.noTrial && !(s.subscription && s.subscription.active)) return { state: 'expired', daysLeft: 0, noTrial: true, request: s.subRequest || null };
+  if (!(s && s.subscription && s.subscription.active)) return { state: 'expired', daysLeft: 0, noTrial: true, existing: !(s && s.noTrial), request: (s && s.subRequest) || null };
   let start = s && s.trialStart;
   if (!start) { start = new Date().toISOString(); if (s) await db.update('settings', 'main', { trialStart: start }); else await db.insert('settings', { id: 'main', trialStart: start }); }
   const request = (s && s.subRequest) || null;
@@ -178,7 +178,7 @@ async function authed(req, url, min) {
   db.setOrg(u.orgId);
   if (req.method && req.method !== 'GET' && req.method !== 'HEAD' && !(url && /\/billing\b/.test(url.pathname))) {
     const bl = await billingOf(u);
-    if (bl.state === 'expired') throw new HttpErr(402, bl.noTrial ? 'Subscribe to the yearly plan to set up your business and start adding things. Everything is read-only until then.' : 'Your 3-day free trial has ended. Subscribe to keep adding and changing things. Everything you entered is safe and can still be viewed.');
+    if (bl.state === 'expired') throw new HttpErr(402, bl.noTrial ? (bl.existing ? 'Subscribe to continue using your app. Everything you entered is safe and can still be viewed.' : 'Subscribe to the yearly plan to set up your business and start adding things. Everything is read-only until then.') : 'Your 3-day free trial has ended. Subscribe to keep adding and changing things. Everything you entered is safe and can still be viewed.');
   }
   // A demo user who stays signed in (no new login) still gets the December sample data, once per server instance.
   if (u.orgId === DEMO_ORG && !global.__demoDecDone) { global.__demoDecDone = true; try { await demoDecember(); await demoDue(); await demoInvoices(); } catch (e) { global.__demoDecDone = false; } }

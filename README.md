@@ -108,6 +108,6 @@ Static pages in `public/`, one serverless function in `api/index.js` (no depende
 
 ## Yearly plans and online payment
 
-There is no free trial for new businesses. A new owner signs up, then subscribes to a yearly plan (Basic ₹10,000, With API integration ₹12,000) before setting up the business; until then adding and changing are paused with a 402 message and viewing stays open. Plans are yearly only. Businesses that signed up before this change keep their original 3-day trial. The original business and the demo are exempt.
+There is no free trial for new businesses. A new owner signs up, then subscribes to a yearly plan (Basic ₹10,000, With API integration ₹12,000) before setting up the business; until then adding and changing are paused with a 402 message and viewing stays open. Plans are yearly only. Existing businesses must subscribe too, and see "Subscribe to continue using your app". The original business and the demo are exempt.
 
 Online payment uses Razorpay Orders. Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in Vercel (use test keys first). The server creates the order, the browser opens Razorpay Checkout, and the server confirms the signature before switching the plan on (365 days; paying early adds to the current term). Until the keys are set, the Plan page shows "Subscribe" buttons that record a request, and the builder switches the plan on from the Builder page.
