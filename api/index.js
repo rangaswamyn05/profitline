@@ -1692,7 +1692,7 @@ async function route(req, res) {
       const st = sets.find(x => (x.id === 'main' ? 'main' : String(x.id).replace(/^main_/, '')) === o) || {}, b = st.business || {};
       const us = users.filter(u => orgOf(u) === o), ps = pays.filter(p => orgOf(p) === o);
       const last = [...ps.map(p => p.created), ...us.map(u => u.created)].filter(Boolean).sort().pop() || '';
-      const sub = o === 'main' || o === DEMO_ORG ? null : { active: !!(st.subscription && st.subscription.active), plan: (st.subscription && st.subscription.plan) || '', request: st.subRequest || null, trialStart: st.trialStart || '' };
+      const sub = o === 'main' || o === DEMO_ORG ? null : { active: !!(st.subscription && st.subscription.active), plan: (st.subscription && st.subscription.plan) || '', request: st.subRequest || null, noTrial: !!st.noTrial, trialStart: st.trialStart || '' };
       return { org: o, sub, name: nameOf[o] || '(no name)', kind: b.kind || '', industry: b.industry || '', team: us.length, orders: orders.filter(x => orgOf(x) === o).length, payments: ps.length, signedUp: (us.find(u => u.role === 'owner') || us[0] || {}).created || '', lastActive: last, feedback: reqs.filter(r => r.kind === 'idea' && orgOf(r) === o).length, ...(() => {
         const sh = ps.filter(p => p.status !== 'rejected' && p.mode !== 'cash'), rd = sh.filter(p => p.imageId), ed = rd.reduce((n, p) => n + (p.edited || []).length, 0), av = sh.filter(p => p.verifyMethod === 'statement' && p.status === 'verified').length;
         const acc = rd.length ? Math.round((1 - ed / (rd.length * 6)) * 1000) / 10 : null, auto = sh.length ? Math.round(av * 1000 / sh.length) / 10 : null;
