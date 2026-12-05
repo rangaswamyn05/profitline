@@ -1685,6 +1685,9 @@ async function route(req, res) {
     const nameOf = {}; for (const st of sets) { const o = st.id === 'main' ? 'main' : String(st.id).replace(/^main_/, ''); nameOf[o] = (st.business && st.business.name) || st.businessName || ''; }
     const orgs = [...new Set([...users.map(orgOf), ...sets.map(st => st.id === 'main' ? 'main' : String(st.id).replace(/^main_/, ''))])];
     const median = a => { const x = a.filter(n => n > 0).sort((p, q) => p - q); return x.length ? x[Math.floor(x.length / 2)] : 0; };
+    const ACT = { signup: 'Signed up', login: 'Signed in', settings_updated: 'Saved business settings', subscribe_requested: 'Asked to subscribe', subscribed_online: 'Subscribed online', user_created: 'Added a team member', order_created: 'Created an order', payment_added: 'Added a payment' };
+    let activity = [];
+    try { activity = skipDemo(await db.allGlobal('audit')).filter(r => ACT[r.action]).sort((p, q) => String(q.at).localeCompare(String(p.at))).slice(0, 80).map(r => ({ at: r.at, business: nameOf[orgOf(r)] || '(no name)', by: r.by || '', what: ACT[r.action] })); } catch (e) { activity = []; }
     const businesses = orgs.map(o => {
       const st = sets.find(x => (x.id === 'main' ? 'main' : String(x.id).replace(/^main_/, '')) === o) || {}, b = st.business || {};
       const us = users.filter(u => orgOf(u) === o), ps = pays.filter(p => orgOf(p) === o);
@@ -1719,7 +1722,7 @@ async function route(req, res) {
       statementChecked: judged.length, statementMatched: judged.filter(p => p.verifyMethod === 'statement').length, statementMatchPct: pct(judged.filter(p => p.verifyMethod === 'statement').length, judged.length),
     };
     const fb = reqs.filter(r => r.kind === 'idea').reverse().map(r => ({ id: r.id, business: nameOf[orgOf(r)] || '(no name)', by: r.by, role: r.byRole || '', type: r.type, label: r.label || '', rating: r.rating || '', flowImageId: r.flowImageId || '', text: r.text, manualSteps: r.manualSteps || '', imageIds: r.imageIds || [], reply: r.reply || '', aiSummary: r.aiSummary || '', aiAt: r.aiAt || '', fixNote: r.fixNote || '', fixedAt: r.fixedAt || '', created: r.created, status: r.status }));
-    return send(res, 200, { businesses, hidden: hiddenList, metrics, feedback: fb, ups: fb.filter(f => f.rating === 'up').length, downs: fb.filter(f => f.rating === 'down').length });
+    return send(res, 200, { businesses, activity, hidden: hiddenList, metrics, feedback: fb, ups: fb.filter(f => f.rating === 'up').length, downs: fb.filter(f => f.rating === 'down').length });
   }
 
   // ----- audit log

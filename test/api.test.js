@@ -374,6 +374,7 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
       const bl0 = await call('GET', 'billing', null, ta); ok('billing says subscribe first, yearly only', bl0.j.billing.state === 'expired' && bl0.j.billing.noTrial === true && !bl0.j.billing.daysLeft);
       const rq = await call('POST', 'billing/subscribe', { plan: 'basic', term: 'month' }, ta); ok('monthly plans are refused', rq.s === 400, String(rq.s));
       ok('the builder switches the yearly plan on', await activate('Alpha Studio') && await activate('Beta Traders'));
+      { const bvx = await call('GET', 'builder', null, await login('owner')); ok('builder shows recent activity: who signed up', (bvx.j.activity || []).some(x => x.business === 'Alpha Studio' && x.what === 'Signed up'), JSON.stringify((bvx.j.activity || []).slice(0, 2))); }
       const bl1 = await call('GET', 'billing', null, ta); ok('after the plan is on, the business is subscribed', bl1.j.billing.state === 'subscribed', JSON.stringify(bl1.j.billing)); }
     ok('weak password refused', (await call('POST', 'signup', { business: 'Gamma', name: 'G', username: 'gamma.owner', password: 'short' })).s === 400);
     let ua = await call('GET', 'users', null, ta); ok('new business sees only its own owner (no demo users)', ua.j.users.length === 1 && ua.j.users[0].username === 'asha.owner', JSON.stringify(ua.j));
