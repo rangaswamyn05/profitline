@@ -11,6 +11,9 @@ async function call(method, path, body, tok) {
   return { s: r.status, j };
 }
 const login = async u => (await call('POST', 'login', { username: u, password: 'demo1234' })).j.token;
+
+// New sign-ups have no free trial: read-only until the builder switches their yearly plan on (as happens after payment).
+async function activate(name) { const ow = await login('owner'); const bv = await call('GET', 'builder', null, ow); const b = (bv.j.businesses || []).find(x => x.name === name); if (!b) return false; const r = await call('POST', 'builder/subscription', { org: b.org, plan: 'basic', term: 'year' }, ow); return r.s === 200; }
 let phn = 9000000000; const P = () => String(++phn);
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -367,6 +370,11 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
     const sb2 = await call('POST', 'signup', { business: 'Beta Traders', name: 'Bala', username: 'bala.owner', password: 'betapass12' }); const tb = sb2.j.token; global.__tb = tb;
     ok('a second business signs up', sb2.s === 200 && !!tb);
     ok('username is unique across businesses', (await call('POST', 'signup', { business: 'Gamma', name: 'G', username: 'asha.owner', password: 'gammapass1' })).s === 409);
+    { const blk = await call('POST', 'users', { name: 'X', username: 'x.up', password: 'xpass12345', role: 'uploader' }, ta); ok('a new business has no free trial: adding is paused until it subscribes', blk.s === 402, String(blk.s));
+      const bl0 = await call('GET', 'billing', null, ta); ok('billing says subscribe first, yearly only', bl0.j.billing.state === 'expired' && bl0.j.billing.noTrial === true && !bl0.j.billing.daysLeft);
+      const rq = await call('POST', 'billing/subscribe', { plan: 'basic', term: 'month' }, ta); ok('monthly plans are refused', rq.s === 400, String(rq.s));
+      ok('the builder switches the yearly plan on', await activate('Alpha Studio') && await activate('Beta Traders'));
+      const bl1 = await call('GET', 'billing', null, ta); ok('after the plan is on, the business is subscribed', bl1.j.billing.state === 'subscribed', JSON.stringify(bl1.j.billing)); }
     ok('weak password refused', (await call('POST', 'signup', { business: 'Gamma', name: 'G', username: 'gamma.owner', password: 'short' })).s === 400);
     let ua = await call('GET', 'users', null, ta); ok('new business sees only its own owner (no demo users)', ua.j.users.length === 1 && ua.j.users[0].username === 'asha.owner', JSON.stringify(ua.j));
     const oa = await call('GET', 'orders', null, ta); ok('new business starts with no orders', (oa.j.orders || oa.j || []).length === 0, JSON.stringify(oa.j).slice(0, 120));

@@ -415,13 +415,12 @@ async function viewSubscribe() {
   const status = bl.state === 'subscribed' ? `<div class="note good"><b>You are subscribed</b>${bl.plan && P[bl.plan] ? ': ' + esc(P[bl.plan].name) + ', billed ' + esc(bl.term) + 'ly' : ''}.${bl.until ? ' Paid until ' + new Date(bl.until).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : ''}</div>`
     : bl.state === 'exempt' ? '<div class="note">This business does not need a plan.</div>'
     : bl.state === 'trial' ? `<div class="note warn"><b>Free trial: ${bl.daysLeft} day${bl.daysLeft === 1 ? '' : 's'} left.</b> Ends ${new Date(bl.trialEnds).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}. Subscribe any time to carry on without a break.</div>`
-    : `<div class="note bad"><b>${bl.renewal ? 'Your plan has ended.' : 'Your free trial has ended.'}</b> You can still view everything. ${bl.renewal ? 'Renew' : 'Subscribe'} to add and change things again.</div>`;
+    : `<div class="note bad"><b>${bl.noTrial ? 'Subscribe to set up your business.' : bl.renewal ? 'Your plan has ended.' : 'Your free trial has ended.'}</b> ${bl.noTrial ? 'Choose a yearly plan below to set up your business and start using Profitline.' : 'You can still view everything. ' + (bl.renewal ? 'Renew' : 'Subscribe') + ' to add and change things again.'}</div>`;
   const asked = bl.request && bl.state !== 'subscribed' ? `<div class="note good">Request received: ${esc((P[bl.request.plan] || {}).name || '')}, ${esc(bl.request.term)}ly. We will contact you with payment details and switch your plan on.</div>` : '';
   const card = (k) => `<div class="card"><h2 style="margin-bottom:4px">${esc(P[k].name)}</h2><div class="muted" style="margin-bottom:12px">${k === 'api' ? 'Everything in Basic, plus sync with your other business systems.' : 'Orders, payments, bank checks, invoices and roles.'}</div>
-    <div style="font-size:26px;font-weight:700">${inr(P[k].month)} <span class="muted" style="font-size:14px;font-weight:400">a month</span></div>
-    <div style="margin:4px 0 14px"><b>${inr(P[k].year)}</b> <span class="muted">a year</span></div>
-    ${owner && bl.state !== 'exempt' && !(bl.state === 'subscribed' && !bl.until) ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn p" data-act="${online ? 'pay' : 'subscribe'}" data-plan="${k}" data-term="month">${online ? 'Pay ' + inr(P[k].month) + ' monthly' : 'Subscribe monthly'}</button><button class="btn" data-act="${online ? 'pay' : 'subscribe'}" data-plan="${k}" data-term="year">${online ? 'Pay ' + inr(P[k].year) + ' yearly' : 'Subscribe yearly'}</button></div>` : ''}</div>`;
-  return { active: '#/subscribe', html: `<div class="head"><div><h1>Plan</h1><div class="muted">${d.trialDays}-day free trial for every new business, then pick a plan.</div></div></div>${status}${asked}<div class="grid2" style="margin-top:12px">${card('basic')}${card('api')}</div>${owner ? '' : '<p class="muted" style="margin-top:12px">Only the owner can subscribe.</p>'}` };
+    <div style="font-size:26px;font-weight:700;margin-bottom:14px">${inr(P[k].year)} <span class="muted" style="font-size:14px;font-weight:400">a year</span></div>
+    ${owner && bl.state !== 'exempt' && !(bl.state === 'subscribed' && !bl.until) ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn p" data-act="${online ? 'pay' : 'subscribe'}" data-plan="${k}" data-term="year">${online ? 'Pay ' + inr(P[k].year) + ' yearly' : 'Subscribe yearly'}</button></div>` : ''}</div>`;
+  return { active: '#/subscribe', html: `<div class="head"><div><h1>Plan</h1><div class="muted">Yearly plans. Subscribe to set up your business and start using Profitline.</div></div></div>${status}${asked}<div class="grid2" style="margin-top:12px">${card('basic')}${card('api')}</div>${owner ? '' : '<p class="muted" style="margin-top:12px">Only the owner can subscribe.</p>'}` };
 }
 
 function viewHelp(tab) {
@@ -580,7 +579,7 @@ async function setupSteps() {
 function trialBanner() {
   const b = S.billing; if (!b || !S.user || (b.state !== 'trial' && b.state !== 'expired')) return '';
   const owner = S.user.role === 'owner';
-  if (b.state === 'expired') return `<div class="note bad" style="border-radius:0;text-align:center"><b>${b.renewal ? 'Your plan has ended.' : 'Your 3-day free trial has ended.'}</b> You can view everything, but adding and changing are paused. ${owner ? '<a class="btn s p" href="#/subscribe" style="margin-left:8px">Subscribe</a>' : 'Ask the owner to subscribe.'}</div>`;
+  if (b.state === 'expired') return `<div class="note bad" style="border-radius:0;text-align:center"><b>${b.noTrial ? 'Subscribe to the yearly plan to set up your business.' : b.renewal ? 'Your plan has ended.' : 'Your 3-day free trial has ended.'}</b> ${b.noTrial ? 'Adding and changing start once you subscribe.' : 'You can view everything, but adding and changing are paused.'} ${owner ? '<a class="btn s p" href="#/subscribe" style="margin-left:8px">Subscribe</a>' : 'Ask the owner to subscribe.'}</div>`;
   if (b.daysLeft > 5 && !owner) return '';
   return `<div class="note" style="border-radius:0;text-align:center;background:#EAF6F3">Free trial: <b>${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left.</b> ${owner ? '<a class="btn s" href="#/subscribe" style="margin-left:8px">See plans and subscribe</a>' : ''}</div>`;
 }

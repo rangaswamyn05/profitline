@@ -151,11 +151,12 @@ async function ensureDemoOrg() {
 // ---------- free trial and plans ----------
 // New businesses get a 3-day free trial. After it ends, and until the owner subscribes, nothing can be added or changed (everything can still be read, so no data is ever locked away).
 // The original business and the demo are exempt. There is no payment gateway yet: the owner asks to subscribe and the builder switches the plan on after payment is received.
-const TRIAL_DAYS = 3;
+const TRIAL_DAYS = 3; // only for businesses created before the free trial was removed; new sign-ups get none (noTrial)
 const PLANS = { basic: { name: 'Basic', month: 1000, year: 10000 }, api: { name: 'With API integration', month: 1200, year: 12000 } };
 async function billingOf(u) {
   if (!u.orgId || u.orgId === 'main' || u.orgId === DEMO_ORG || u.demo) return { state: 'exempt' };
   const s = await db.get('settings', 'main');
+  if (s && s.noTrial && !(s.subscription && s.subscription.active)) return { state: 'expired', daysLeft: 0, noTrial: true, request: s.subRequest || null };
   let start = s && s.trialStart;
   if (!start) { start = new Date().toISOString(); if (s) await db.update('settings', 'main', { trialStart: start }); else await db.insert('settings', { id: 'main', trialStart: start }); }
   const request = (s && s.subRequest) || null;
@@ -177,7 +178,7 @@ async function authed(req, url, min) {
   db.setOrg(u.orgId);
   if (req.method && req.method !== 'GET' && req.method !== 'HEAD' && !(url && /\/billing\b/.test(url.pathname))) {
     const bl = await billingOf(u);
-    if (bl.state === 'expired') throw new HttpErr(402, 'Your 3-day free trial has ended. Subscribe to keep adding and changing things. Everything you entered is safe and can still be viewed.');
+    if (bl.state === 'expired') throw new HttpErr(402, bl.noTrial ? 'Subscribe to the yearly plan to set up your business and start adding things. Everything is read-only until then.' : 'Your 3-day free trial has ended. Subscribe to keep adding and changing things. Everything you entered is safe and can still be viewed.');
   }
   // A demo user who stays signed in (no new login) still gets the December sample data, once per server instance.
   if (u.orgId === DEMO_ORG && !global.__demoDecDone) { global.__demoDecDone = true; try { await demoDecember(); await demoDue(); await demoInvoices(); } catch (e) { global.__demoDecDone = false; } }
@@ -665,7 +666,7 @@ async function route(req, res) {
     if (!fails.has(key)) fails.set(key, []); fails.get(key).push(Date.now());
     const org = 'org_' + crypto.randomBytes(6).toString('hex');
     db.setOrg(org);
-    await db.insert('settings', { id: 'main', businessName: biz, business: { name: biz }, noDemo: true, trialStart: new Date().toISOString() });
+    await db.insert('settings', { id: 'main', businessName: biz, business: { name: biz }, noDemo: true, noTrial: true });
     const u = await db.insert('users', { name: String(body.name).trim(), username, role: 'owner', active: true, pw: A.hashPassword(body.password) });
     await audit(u, 'signup', 'user', u.id, 'New business: ' + biz);
     return send(res, 200, { token: A.sign({ uid: u.id }), user: pubUser(u) });
@@ -724,8 +725,8 @@ async function route(req, res) {
     const me = await authed(req, url, 'owner');
     const kid = process.env.RAZORPAY_KEY_ID || '', ksec = process.env.RAZORPAY_KEY_SECRET || '';
     if (!kid || !ksec) throw new HttpErr(400, 'Online payment is not switched on yet. Use "Ask us to switch it on" instead.');
-    const body = await readBody(req), plan = PLANS[body.plan] ? body.plan : '', term = body.term === 'year' ? 'year' : body.term === 'month' ? 'month' : '';
-    if (!plan || !term) throw new HttpErr(400, 'Choose a plan and monthly or yearly');
+    const body = await readBody(req), plan = PLANS[body.plan] ? body.plan : '', term = body.term === 'year' ? 'year' : '';
+    if (!plan || !term) throw new HttpErr(400, 'Choose a plan. Plans are billed yearly');
     const bl = await billingOf(me);
     if (bl.state === 'exempt') throw new HttpErr(400, 'This business does not need a plan');
     const amount = PLANS[plan][term] * 100;
@@ -752,8 +753,8 @@ async function route(req, res) {
   }
   if (a === 'billing' && b === 'subscribe' && m === 'POST') {
     const me = await authed(req, url, 'owner');
-    const body = await readBody(req), plan = PLANS[body.plan] ? body.plan : '', term = body.term === 'year' ? 'year' : body.term === 'month' ? 'month' : '';
-    if (!plan || !term) throw new HttpErr(400, 'Choose a plan and monthly or yearly');
+    const body = await readBody(req), plan = PLANS[body.plan] ? body.plan : '', term = body.term === 'year' ? 'year' : '';
+    if (!plan || !term) throw new HttpErr(400, 'Choose a plan. Plans are billed yearly');
     const bl = await billingOf(me);
     if (bl.state === 'exempt') throw new HttpErr(400, 'This business does not need a plan');
     if (bl.state === 'subscribed') throw new HttpErr(400, 'You are already subscribed');
@@ -1653,7 +1654,7 @@ async function route(req, res) {
     if (!row) throw new HttpErr(404, 'Business not found');
     db.setOrg(org);
     const rq = row.subRequest || {};
-    const plan = PLANS[body.plan] ? body.plan : (rq.plan || 'basic'), term = body.term === 'year' ? 'year' : body.term === 'month' ? 'month' : (rq.term || 'month');
+    const plan = PLANS[body.plan] ? body.plan : (rq.plan || 'basic'), term = body.term === 'year' ? 'year' : body.term === 'month' ? 'month' : (rq.term || 'year');
     await db.update('settings', 'main', { subscription: body.active === false ? { active: false } : { active: true, plan, term, since: new Date().toISOString() } });
     db.setOrg(me.orgId);
     await audit(me, body.active === false ? 'subscription_off' : 'subscription_on', 'billing', org, '');
