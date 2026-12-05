@@ -152,6 +152,7 @@ async function ensureDemoOrg() {
 // New businesses get a 3-day free trial. After it ends, and until the owner subscribes, nothing can be added or changed (everything can still be read, so no data is ever locked away).
 // The original business and the demo are exempt. There is no payment gateway yet: the owner asks to subscribe and the builder switches the plan on after payment is received.
 const TRIAL_DAYS = 3; // only for businesses created before the free trial was removed; new sign-ups get none (noTrial)
+const FREE_DAYS = 5; // free buffer added to a first yearly subscription (not a trial: payment comes first)
 const PLANS = { basic: { name: 'Basic', month: 1000, year: 10000 }, api: { name: 'With API integration', month: 1200, year: 12000 } };
 async function billingOf(u) {
   if (!u.orgId || u.orgId === 'main' || u.orgId === DEMO_ORG || u.demo) return { state: 'exempt' };
@@ -745,7 +746,7 @@ async function route(req, res) {
     const good = crypto.createHmac('sha256', ksec).update(po.id + '|' + String(body.razorpay_payment_id || '')).digest('hex');
     const given = Buffer.from(String(body.razorpay_signature || '')), want = Buffer.from(good);
     if (!(given.length === want.length && crypto.timingSafeEqual(given, want))) throw new HttpErr(400, 'The payment could not be confirmed');
-    const days = po.term === 'year' ? 365 : 31, now = Date.now();
+    const firstTime = !(s.subscription && (s.subscription.paymentId || s.subscription.until)), days = (po.term === 'year' ? 365 : 31) + (firstTime ? FREE_DAYS : 0), now = Date.now(); // first-time subscribers get 5 free days added before billing runs
     const base = s.subscription && s.subscription.active && s.subscription.until && new Date(s.subscription.until) > now ? +new Date(s.subscription.until) : now;
     await db.update('settings', 'main', { subscription: { active: true, plan: po.plan, term: po.term, since: new Date(now).toISOString(), until: new Date(base + days * 864e5).toISOString(), paymentId: String(body.razorpay_payment_id), via: 'razorpay' }, pendingOrder: null });
     await audit(me, 'subscribed_online', 'billing', 'main', PLANS[po.plan].name + ', ' + po.term + 'ly, Rs ' + po.amount / 100 + ', payment ' + body.razorpay_payment_id);
