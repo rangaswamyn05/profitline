@@ -135,12 +135,22 @@ function viewLogin() {
   <div class="field"><label for="un">Username</label><input id="un" class="in" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
   <div class="field"><label for="pw">Password${setup ? ' <span class="opt">(at least 8 characters)</span>' : ''}</label><input id="pw" type="password" class="in" autocomplete="${setup ? 'new-password' : 'current-password'}"></div>
   <div class="err" id="lerr" style="min-height:18px;margin-bottom:6px"></div><button class="btn p" style="width:100%" type="submit">${su ? 'Subscribe and set up your account' : setup ? 'Create account' : 'Sign in'}</button>${su ? '<p class="muted" style="text-align:center;margin:10px 0 0;font-size:13px">Yearly plans start from ₹10,000. Your first 5 days are free.</p>' : ''}</form>
+  ${setup ? '' : '<button class="btn" type="button" id="trydemo" style="width:100%;margin-top:12px">Try the demo</button><div class="err" id="derr" style="min-height:0"></div><p class="muted" style="text-align:center;margin:6px 0 0;font-size:13px">Opens a sample business as a manager. No sign-up needed.</p>'}
   ${setup ? '' : '<p style="text-align:center;margin-top:12px;font-size:14px"><a href="#/login" id="fgt" style="text-decoration:underline">Forgot password?</a></p>'}
   ${first ? '' : `<p style="text-align:center;margin-top:14px;font-size:14px"><a href="#/login" id="swm" style="text-decoration:underline">${su ? 'Already have an account? Sign in' : 'Setting up for the first time? Subscribe and set up your account'}</a></p>`}
   ${demo ? '<div class="note" style="margin-top:16px"><b>Demo logins</b><div style="margin-top:4px">Usernames: owner, manager, uploader. Password: demo1234</div></div>' : ''}
   <p class="muted" style="font-size:13px;margin-top:16px">Uploaders add payments. Managers see balances and confirm cash. Owners manage people and settings.</p></div>`,
     after() {
       const f = document.getElementById('lf');
+      const td = document.getElementById('trydemo');
+      if (td) td.addEventListener('click', async () => {
+        const de = document.getElementById('derr'); de.textContent = ''; td.disabled = true; td.textContent = 'Opening the demo...';
+        try {
+          const r = await api('POST', 'login', { username: 'demo.manager', password: 'demo1234' });
+          S.signup = false; S.tok = r.token; S.user = r.user; localStorage.setItem('pc_tok', S.tok);
+          goReplace(RANK[S.user.role] >= RANK.manager ? '#/' : '#/home'); render();
+        } catch (ex) { de.textContent = ex.message; td.disabled = false; td.textContent = 'Try the demo'; }
+      });
       const fg = document.getElementById('fgt'); if (fg) fg.addEventListener('click', e => { e.preventDefault(); S.forgot = true; render(); });
       const sw = document.getElementById('swm'); if (sw) sw.addEventListener('click', e => { e.preventDefault(); S.signup = !S.signup; render(); });
       f.addEventListener('submit', async e => {
