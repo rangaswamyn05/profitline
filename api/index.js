@@ -932,6 +932,21 @@ async function route(req, res) {
       const rows = (await db.all('requests')).filter(r => r.kind === 'payout' && (mgrView || r.byId === me.id)).sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')) || String(y.created || '').localeCompare(String(x.created || '')));
       return send(res, 200, { payouts: rows.map(r => ({ id: r.id, payee: r.payee, amount: r.amount, date: r.date, mode: r.mode, note: r.note || '', imageId: r.imageId || '', by: r.by })), total: r2(rows.reduce((s, r) => s + (+r.amount || 0), 0)) });
     }
+    if (b && m === 'PATCH') {
+      const r0 = await db.get('requests', b);
+      if (!r0 || r0.kind !== 'payout') throw new HttpErr(404, 'Payment not found');
+      if (RANK[me.role] < RANK.manager && r0.byId !== me.id) throw new HttpErr(403, 'You can only change payments you added');
+      const body = await readBody(req), patch = {};
+      if (body.payee !== undefined) { const p = String(body.payee).trim().slice(0, 120); if (!p) throw new HttpErr(400, 'Enter who was paid'); patch.payee = p; }
+      if (body.amount !== undefined) { const n = Math.round(Number(body.amount) * 100) / 100; if (!(n > 0)) throw new HttpErr(400, 'Enter the amount paid'); patch.amount = n; }
+      if (body.date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(body.date))) patch.date = body.date;
+      if (body.mode !== undefined && ['cash', 'upi', 'bank', 'card', 'cheque', 'other'].includes(body.mode)) patch.mode = body.mode;
+      if (body.note !== undefined) patch.note = String(body.note).slice(0, 300);
+      if (body.imageId) { if (!(await db.get('images', String(body.imageId)))) throw new HttpErr(400, 'Screenshot not found, please attach it again'); patch.imageId = String(body.imageId); }
+      await db.update('requests', b, { ...patch, editedBy: me.name, editedAt: new Date().toISOString() });
+      await audit(me, 'payout_updated', 'payout', b, `${r0.payee} ${r0.amount} -> ${patch.payee || r0.payee} ${patch.amount != null ? patch.amount : r0.amount}`);
+      return send(res, 200, { ok: true });
+    }
     if (!b && m === 'POST') {
       const body = await readBody(req), amount = Math.round(Number(body.amount) * 100) / 100, payee = String(body.payee || '').trim().slice(0, 120);
       if (!payee) throw new HttpErr(400, 'Enter who was paid');
