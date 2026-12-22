@@ -1568,6 +1568,16 @@ async function route(req, res) {
   }
 
   // ----- backup (owner): everything in one file, kept as evidence. Passwords, keys and screenshot files are left out.
+  if (a === 'data' && b === 'invoices-zip' && m === 'GET') { // every invoice as a PDF in one ZIP (managers and owners); does not count as the monthly backup
+    const me = await authed(req, url, 'manager');
+    const st = await getSettings(), orders = await db.all('orders'), pays = await db.all('payments'), invs = await db.all('invoices'), files = [];
+    for (const o of orders) { const inv = invs.find(i => i.orderCode === o.code); if (!inv) continue; const op = pays.filter(p => p.orderCode === o.code); try { files.push({ name: String(inv.no).replace(/[^\w.-]/g, '_') + '.pdf', data: invoicePdf(o, orderView(o, op), inv, st, op) }); } catch (e) { /* skip one bad invoice */ } }
+    if (!files.length) throw new HttpErr(404, 'No invoices yet');
+    await audit(me, 'invoices_downloaded', 'data', 'all', `${files.length} invoices`);
+    const buf = zipOf(files), day = new Date().toISOString().slice(0, 10);
+    res.statusCode = 200; res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename="invoices-${day}.zip"`); res.setHeader('Content-Length', buf.length);
+    return res.end(buf);
+  }
   if (a === 'data' && b === 'backup' && m === 'GET' && url.searchParams.get('format') === 'zip') {
     const me = await authed(req, url, 'owner');
     const rawP = url.searchParams.get('period') || 'all', per = /^\d{4}(-\d{2})?$/.test(rawP) ? rawP : 'all';
