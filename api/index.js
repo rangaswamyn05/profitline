@@ -197,8 +197,10 @@ async function backupState(s) {
   return { reportDone, invoicesDone, due: !!base && t(base) < first && !(reportDone && invoicesDone), at: s.lastBackupAt || s.lastReportAt || s.lastInvoicesAt || '' };
 }
 async function billingOf(u) {
-  if (!u.orgId || u.orgId === 'main' || u.orgId === DEMO_ORG || u.demo) return { state: 'exempt' };
+  if (!u.orgId || u.orgId === DEMO_ORG || u.demo) return { state: 'exempt' };
   const s = await db.get('settings', 'main');
+  // The original business (org 'main') is free by default, but it may subscribe: once it has an active plan it is billed like any other business.
+  if (u.orgId === 'main' && !(s && s.subscription && s.subscription.active)) return { state: 'exempt', optional: true, request: (s && s.subRequest) || null };
   if (!(s && s.subscription && s.subscription.active)) return { state: 'expired', daysLeft: 0, noTrial: true, existing: !(s && s.noTrial), request: (s && s.subRequest) || null };
   let start = s && s.trialStart;
   if (!start) { start = new Date().toISOString(); if (s) await db.update('settings', 'main', { trialStart: start }); else await db.insert('settings', { id: 'main', trialStart: start }); }
@@ -782,7 +784,7 @@ async function route(req, res) {
     const body = await readBody(req), plan = PLANS[body.plan] ? body.plan : '', term = body.term === 'month' ? 'month' : '';
     if (!plan || !term) throw new HttpErr(400, 'Choose a plan. Plans are billed monthly');
     const bl = await billingOf(me);
-    if (bl.state === 'exempt') throw new HttpErr(400, 'This business does not need a plan');
+    if (bl.state === 'exempt' && !bl.optional) throw new HttpErr(400, 'This business does not need a plan');
     const amount = PLANS[plan][term] * 100;
     const r = await fetch('https://api.razorpay.com/v1/orders', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Basic ' + Buffer.from(kid + ':' + ksec).toString('base64') }, body: JSON.stringify({ amount, currency: 'INR', receipt: ('pl_' + me.orgId + '_' + Date.now()).slice(0, 40), notes: { org: String(me.orgId), plan, term } }) });
     const j = await r.json().catch(() => ({}));
@@ -810,7 +812,7 @@ async function route(req, res) {
     const body = await readBody(req), plan = PLANS[body.plan] ? body.plan : '', term = body.term === 'month' ? 'month' : '';
     if (!plan || !term) throw new HttpErr(400, 'Choose a plan. Plans are billed monthly');
     const bl = await billingOf(me);
-    if (bl.state === 'exempt') throw new HttpErr(400, 'This business does not need a plan');
+    if (bl.state === 'exempt' && !bl.optional) throw new HttpErr(400, 'This business does not need a plan');
     if (bl.state === 'subscribed') throw new HttpErr(400, 'You are already subscribed');
     await db.update('settings', 'main', { subRequest: { plan, term, at: new Date().toISOString(), by: me.name, byUsername: me.username } });
     await audit(me, 'subscribe_requested', 'billing', 'main', PLANS[plan].name + ', ' + term + 'ly');
