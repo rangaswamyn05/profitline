@@ -524,9 +524,10 @@ async function viewTeam() {
 const ACT = {
   async invZip() {
     try {
-      const r = await fetch('/api/data/invoices-zip', { headers: S.tok ? { Authorization: 'Bearer ' + S.tok } : {} });
+      const per = (document.getElementById('izp') || {}).value || 'all';
+      const r = await fetch('/api/data/invoices-zip?period=' + encodeURIComponent(per), { headers: S.tok ? { Authorization: 'Bearer ' + S.tok } : {} });
       if (!r.ok) { let j = {}; try { j = await r.json(); } catch (e) { /* not json */ } throw new Error(j.error || 'Could not download the invoices. Please try again.'); }
-      const url = URL.createObjectURL(await r.blob()), a = document.createElement('a'); a.href = url; a.download = 'invoices-' + new Date().toISOString().slice(0, 10) + '.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+      const url = URL.createObjectURL(await r.blob()), a = document.createElement('a'); a.href = url; a.download = 'invoices-' + per + '-' + new Date().toISOString().slice(0, 10) + '.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
       toast('Invoices downloaded');
     } catch (ex) { toast(ex.message, true); }
   },
