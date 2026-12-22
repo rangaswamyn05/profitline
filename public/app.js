@@ -92,10 +92,10 @@ function backBtn(fallback) { return `<button class="back" data-act="back" data-f
 function shell(active, inner) {
   const u = S.user; const mgr = RANK[u.role] >= RANK.manager;
   const items = [];
-  if (mgr) items.push(['#/', 'Dashboard'], ['#/orders', 'Orders'], ['#/payments', 'Receipts'], ['#/review', 'Review' + (S.badge ? `<span class="pill">${S.badge}</span>` : '')], ['#/statement', 'Statement']);
+  if (mgr) items.push(['#/', 'Dashboard'], ['#/add', 'Add receipt', 'For a later instalment on an order that already exists.'], ['#/payouts', 'Add payment', 'Money the business pays out. Add a payment and attach its screenshot.'], ['#/orders', 'Orders'], ['#/payments', 'Receipts'], ['#/review', 'Review' + (S.badge ? `<span class="pill">${S.badge}</span>` : '')], ['#/statement', 'Statement']);
   if (!mgr) items.push(['#/home', 'Home', 'Your orders: what is collected, what is outstanding and who to chase next.'], ['#/new-order', 'New order', 'Start here for a new customer booking: phone number, order total and the first advance screenshot.']);
-  items.push(['#/add', 'Add receipt', 'For a later instalment on an order that already exists.'], ['#/mine', mgr ? 'My entries' : 'My submissions', mgr ? 'Payments you entered yourself, with their status.' : 'The orders and payments you have sent in, with their status.'], ['#/inbox', 'Inbox' + (S.unread ? `<span class="pill">${S.unread}</span>` : ''), 'Updates for you: approvals, changes asked for and alerts.']);
-  items.push(['#/payouts', 'Payments', 'Money the business pays out. Add a payment and attach its screenshot.']);
+  if (!mgr) items.push(['#/add', 'Add receipt', 'For a later instalment on an order that already exists.'], ['#/payouts', 'Add payment', 'Money the business pays out. Add a payment and attach its screenshot.']);
+  items.push(['#/mine', mgr ? 'My entries' : 'My submissions', mgr ? 'Payments you entered yourself, with their status.' : 'The orders and payments you have sent in, with their status.'], ['#/inbox', 'Inbox' + (S.unread ? `<span class="pill">${S.unread}</span>` : ''), 'Updates for you: approvals, changes asked for and alerts.']);
   items.push(['#/invoices', 'Invoices', 'Every invoice, to view or download as a PDF.']);
   if (mgr) items.push(['#/audit', 'Audit log']);
   if (mgr) items.push(['#/reports', 'Reports'], ['#/team', 'Team']);
