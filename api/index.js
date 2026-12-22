@@ -201,7 +201,7 @@ async function authed(req, url, min) {
   if (RANK[u.role] < RANK[min]) throw new HttpErr(403, 'Your role cannot do this');
   db.setOrg(u.orgId);
   if (req.method && req.method !== 'GET' && req.method !== 'HEAD' && !(url && /\/billing\b/.test(url.pathname))) {
-    if (await backupDue(u)) throw new HttpErr(428, RANK[u.role] >= RANK.manager ? 'Your monthly backup is due. Download it to carry on.' : 'The monthly backup is due. Ask your manager or owner to download it, then you can carry on.');
+    if (await backupDue(u)) throw new HttpErr(428, u.role === 'owner' ? 'Your monthly backup is due. Download it to carry on.' : 'The monthly backup is due. Ask the owner to download it, then you can carry on.');
     const bl = await billingOf(u);
     if (bl.state === 'expired') throw new HttpErr(402, bl.noTrial ? (bl.existing ? 'Subscribe to continue using your app. Everything you entered is safe and can still be viewed.' : 'Subscribe to a monthly plan to set up your business and start adding things. Everything is read-only until then.') : 'Your 3-day free trial has ended. Subscribe to keep adding and changing things. Everything you entered is safe and can still be viewed.');
   }
@@ -750,7 +750,7 @@ async function route(req, res) {
       if (st0.backupNotifiedMonth !== ym) {
         await db.update('settings', 'main', { backupNotifiedMonth: ym }).catch(() => {});
         await notify('role:owner', 'Monthly backup due. Download it from Reports (Download backup). The app stays locked until it is downloaded.');
-        await notify('role:manager', 'Monthly backup due. Download it from Reports (Download backup). The app stays locked until it is downloaded.');
+        await notify('role:manager', 'Monthly backup due. Ask the owner to download it. The app stays locked until then.');
       }
     }
     return send(res, 200, { backup, billing: await billingOf(me), plans: PLANS, trialDays: TRIAL_DAYS, online: !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) });
@@ -1528,7 +1528,7 @@ async function route(req, res) {
 
   // ----- backup (owner): everything in one file, kept as evidence. Passwords, keys and screenshot files are left out.
   if (a === 'data' && b === 'backup' && m === 'GET' && url.searchParams.get('format') === 'zip') {
-    const me = await authed(req, url, 'manager');
+    const me = await authed(req, url, 'owner');
     const rawP = url.searchParams.get('period') || 'all', per = /^\d{4}(-\d{2})?$/.test(rawP) ? rawP : 'all';
     const st = await getSettings(), orders = (await db.all('orders')).filter(o => per === 'all' || String(o.created || '').startsWith(per)), codes = new Set(orders.map(o => o.code)), pays = (await db.all('payments')).filter(p => per === 'all' || codes.has(p.orderCode)), invs = (await db.all('invoices')).filter(i => per === 'all' || codes.has(i.orderCode)), files = [];
     const ov = orders.map(o => ({ o, v: orderView(o, pays.filter(p => p.orderCode === o.code)) }));
