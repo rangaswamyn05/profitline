@@ -719,7 +719,9 @@ async function route(req, res) {
   // ----- free trial and subscription
   if (a === 'billing' && !b && m === 'GET') {
     const me = await authed(req, url, 'uploader');
-    return send(res, 200, { billing: await billingOf(me), plans: PLANS, trialDays: TRIAL_DAYS, online: !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) });
+    const st0 = (await db.get('settings', 'main')) || {}, ref0 = st0.lastBackupAt || (st0.subscription && st0.subscription.since) || st0.trialStart || '';
+    const backup = { at: st0.lastBackupAt || '', due: me.role === 'owner' && !me.demo && me.orgId !== DEMO_ORG && !!ref0 && Date.now() - Date.parse(ref0) > 30 * 864e5 };
+    return send(res, 200, { backup, billing: await billingOf(me), plans: PLANS, trialDays: TRIAL_DAYS, online: !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) });
   }
   // Online payment through Razorpay (works once RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are set in Vercel; until then the subscribe request is used)
   if (a === 'billing' && b === 'checkout' && m === 'POST') {

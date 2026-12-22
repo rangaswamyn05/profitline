@@ -105,7 +105,7 @@ function shell(active, inner) {
   const lnk = ([h, t, hint]) => `<a href="${h}" class="${active === h ? 'on' : ''}${h === '#/box' ? ' hl' : h === '#/feedback' ? ' hl fb' : ''}"${hint ? ` data-tip="${hint}"` : ''}>${h === '#/box' || h === '#/feedback' ? '✨ ' : ''}${t}</a>`;
   const isFx = h => h === '#/box' || h === '#/feedback';
   const nav = items.filter(i => !isFx(i[0])).map(lnk).join(''), fxs = items.filter(i => isFx(i[0])).map(lnk).join('');
-  return `<header class="top"><div class="brand"><div class="logo">${ICON.shield}</div><span>Profitline</span></div><button type="button" class="burger" data-act="menu" aria-label="Menu" aria-expanded="false" aria-controls="mainnav"><i></i><i></i><i></i></button><nav class="nav" id="mainnav" aria-label="Main">${nav}</nav><div class="rt"><div class="me"><div style="text-align:right"><div style="font-weight:600">${esc(u.name)}</div><div class="muted" style="font-size:12px;text-transform:capitalize">${esc(u.role)} · <a href="#/login" data-act="logout" style="text-decoration:underline">Sign out</a></div></div><div class="av">${esc(u.name[0] || '?')}</div></div><div class="fxs">${fxs}</div></div></header>${!mgr && active !== '#/box' ? '<a href="#/box" class="fbfab" aria-label="Send feedback or escalate an issue">💬 Feedback / Escalate</a>' : ''}${S.health && S.health.db === 'memory' ? '<div class="note warn" style="border-radius:0;text-align:center">Demo storage: data is not saved permanently until the database is connected.</div>' : ''}${trialBanner()}${setupBanner()}<main class="wrap">${inner}</main>`;
+  return `<header class="top"><div class="brand"><div class="logo">${ICON.shield}</div><span>Profitline</span></div><button type="button" class="burger" data-act="menu" aria-label="Menu" aria-expanded="false" aria-controls="mainnav"><i></i><i></i><i></i></button><nav class="nav" id="mainnav" aria-label="Main">${nav}</nav><div class="rt"><div class="me"><div style="text-align:right"><div style="font-weight:600">${esc(u.name)}</div><div class="muted" style="font-size:12px;text-transform:capitalize">${esc(u.role)} · <a href="#/login" data-act="logout" style="text-decoration:underline">Sign out</a></div></div><div class="av">${esc(u.name[0] || '?')}</div></div><div class="fxs">${fxs}</div></div></header>${!mgr && active !== '#/box' ? '<a href="#/box" class="fbfab" aria-label="Send feedback or escalate an issue">💬 Feedback / Escalate</a>' : ''}${S.health && S.health.db === 'memory' ? '<div class="note warn" style="border-radius:0;text-align:center">Demo storage: data is not saved permanently until the database is connected.</div>' : ''}${trialBanner()}${backupBanner()}${setupBanner()}<main class="wrap">${inner}</main>`;
 }
 
 // ---------- views ----------
@@ -421,7 +421,7 @@ function rolesCard(compact) {
 }
 
 async function viewSubscribe() {
-  const d = await api('GET', 'billing'); S.billing = d.billing;
+  const d = await api('GET', 'billing'); S.billing = d.billing; S.backup = d.backup || null;
   const online = !!d.online, bl = d.billing, owner = S.user.role === 'owner', P = d.plans, inr = n => '₹' + n.toLocaleString('en-IN');
   const status = bl.state === 'subscribed' ? `<div class="note good"><b>You are subscribed</b>${bl.plan && P[bl.plan] ? ': ' + esc(P[bl.plan].name) + ', billed ' + esc(bl.term) + 'ly' : ''}.${bl.until ? ' Paid until ' + new Date(bl.until).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : ''}</div>`
     : bl.state === 'exempt' ? '<div class="note">This business does not need a plan.</div>'
@@ -511,6 +511,14 @@ const ACT = {
         handler: async r => { try { const v = await api('POST', 'billing/verify', r); S.billing = v.billing; toast('Payment received. Your plan is on.'); render(); } catch (ex) { toast(ex.message, true); } } }).open();
     } catch (ex) { toast(ex.message, true); }
   },
+  async backup() {
+    try {
+      const d = await api('GET', 'data/backup');
+      const url = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' }));
+      const a = document.createElement('a'); a.href = url; a.download = 'profitline-backup-' + new Date().toISOString().slice(0, 10) + '.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+      S.backup = { at: new Date().toISOString(), due: false }; toast('Backup downloaded. Keep the file safe.'); render();
+    } catch (ex) { toast(ex.message, true); }
+  },
   async subscribe(el) { try { const r = await api('POST', 'billing/subscribe', { plan: el.dataset.plan, term: el.dataset.term }); S.billing = r.billing; toast('Request sent. We will contact you with payment details.'); render(); } catch (ex) { toast(ex.message, true); } },
   async bShow(el) { try { await api('POST', 'builder/exclude', { org: el.dataset.org, exclude: false }); render(); } catch (ex) { toast(ex.message, true); } },
   async userReset(el) { const pw = await ask({ title: 'Reset password', label: 'New password (at least 8 characters)', ok: 'Reset', minLen: 8 }); if (!pw) return; try { await api('PATCH', 'users/' + el.dataset.id, { password: pw }); toast('Password reset'); } catch (ex) { toast(ex.message, true); } },
@@ -560,7 +568,7 @@ async function render() {
   if (!S.badgeLoaded) { S.badgeLoaded = true; loadBadges(); }
   if (!S.billingAt || Date.now() - S.billingAt > 60000) { // refresh in the background; redraw only when the trial state changed
     S.billingAt = Date.now();
-    api('GET', 'billing').then(r => { const o = S.billing, n = r.billing; S.billing = n; if (!o || o.state !== n.state || o.daysLeft !== n.daysLeft) render(); }).catch(() => { /* the banner is a convenience */ });
+    api('GET', 'billing').then(r => { const o = S.billing, n = r.billing, ob = S.backup && S.backup.due; S.billing = n; S.backup = r.backup || null; if (!o || o.state !== n.state || o.daysLeft !== n.daysLeft || ob !== !!(S.backup && S.backup.due)) render(); }).catch(() => { /* the banner is a convenience */ });
   }
   if (S.billing && S.billing.state === 'expired' && S.user.role === 'owner' && !S.subShown && location.hash !== '#/subscribe') { S.subShown = true; return goReplace('#/subscribe'); }
   if (S.lastHash !== location.hash) S.setupAt = 0; // a new screen: re-check the set-up steps
@@ -593,6 +601,11 @@ function trialBanner() {
   if (b.state === 'expired') return `<div class="note bad" style="border-radius:0;text-align:center"><b>${b.existing ? 'Subscribe to continue using your app.' : b.noTrial ? 'Subscribe to a monthly plan to set up your business.' : b.renewal ? 'Your plan has ended.' : 'Your 3-day free trial has ended.'}</b> ${b.existing ? 'You can view everything, but adding and changing are paused.' : b.noTrial ? 'Adding and changing start once you subscribe.' : 'You can view everything, but adding and changing are paused.'} ${owner ? '<a class="btn s p" href="#/subscribe" style="margin-left:8px">Subscribe</a>' : 'Ask the owner to subscribe.'}</div>`;
   if (b.daysLeft > 5 && !owner) return '';
   return `<div class="note" style="border-radius:0;text-align:center;background:#EAF6F3">Free trial: <b>${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left.</b> ${owner ? '<a class="btn s" href="#/subscribe" style="margin-left:8px">See plans and subscribe</a>' : ''}</div>`;
+}
+// Monthly reminder for the owner. Nothing is downloaded unless the owner taps the button.
+function backupBanner() {
+  const b = S.backup; if (!b || !b.due || !S.user || S.user.role !== 'owner') return '';
+  return `<div class="note warn" style="border-radius:0;text-align:center"><b>Monthly backup due.</b> ${b.at ? 'Your last backup was on ' + new Date(b.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : 'You have not downloaded a backup yet.'} Keep a copy of your data. <button type="button" class="btn s p" data-act="backup" style="margin-left:8px">Download backup</button></div>`;
 }
 function setupBanner() {
   const st = S.setupSteps; if (!st || S.setupDone || !S.user || S.user.role !== 'owner') return '';
