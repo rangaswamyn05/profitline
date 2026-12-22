@@ -513,9 +513,10 @@ const ACT = {
   },
   async backup() {
     try {
-      const d = await api('GET', 'data/backup');
-      const url = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' }));
-      const a = document.createElement('a'); a.href = url; a.download = 'profitline-backup-' + new Date().toISOString().slice(0, 10) + '.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+      const r = await fetch('/api/data/backup?format=zip', { headers: S.tok ? { Authorization: 'Bearer ' + S.tok } : {} });
+      if (!r.ok) { let j = {}; try { j = await r.json(); } catch (e) { /* not json */ } throw new Error(j.error || 'The backup could not be made. Please try again.'); }
+      const blob = await r.blob(), url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'profitline-backup-' + new Date().toISOString().slice(0, 10) + '.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
       S.backup = { at: new Date().toISOString(), due: false }; toast('Backup downloaded. Keep the file safe.'); render();
     } catch (ex) { toast(ex.message, true); }
   },
@@ -602,10 +603,11 @@ function trialBanner() {
   if (b.daysLeft > 5 && !owner) return '';
   return `<div class="note" style="border-radius:0;text-align:center;background:#EAF6F3">Free trial: <b>${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left.</b> ${owner ? '<a class="btn s" href="#/subscribe" style="margin-left:8px">See plans and subscribe</a>' : ''}</div>`;
 }
-// Monthly reminder for the owner. Nothing is downloaded unless the owner taps the button.
+// Monthly backup. When it is due the app is locked (full-screen) until the owner downloads it.
 function backupBanner() {
-  const b = S.backup; if (!b || !b.due || !S.user || S.user.role !== 'owner') return '';
-  return `<div class="note warn" style="border-radius:0;text-align:center"><b>Monthly backup due.</b> ${b.at ? 'Your last backup was on ' + new Date(b.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : 'You have not downloaded a backup yet.'} Keep a copy of your data. <button type="button" class="btn s p" data-act="backup" style="margin-left:8px">Download backup</button></div>`;
+  const b = S.backup; if (!b || !b.due || !S.user) return '';
+  const owner = S.user.role === 'owner';
+  return `<div style="position:fixed;inset:0;z-index:9999;background:rgba(16,24,40,.78);display:flex;align-items:center;justify-content:center;padding:20px"><div class="card" style="max-width:460px;text-align:center"><h2 style="margin-top:0">Monthly backup due</h2><p>${b.at ? 'Your last backup was on ' + new Date(b.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : 'You have not downloaded a backup yet.'} The backup has every order, payment and invoice.</p>${owner ? '<button type="button" class="btn p" data-act="backup" style="width:100%">Download backup</button><p class="muted" style="font-size:13px">The app opens again once the file is downloaded.</p>' : '<p><b>Ask the owner to download it. The app opens again after that.</b></p>'}</div></div>`;
 }
 function setupBanner() {
   const st = S.setupSteps; if (!st || S.setupDone || !S.user || S.user.role !== 'owner') return '';

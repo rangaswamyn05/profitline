@@ -154,6 +154,28 @@ async function ensureDemoOrg() {
 const TRIAL_DAYS = 3; // only for businesses created before the free trial was removed; new sign-ups get none (noTrial)
 const FREE_DAYS = 0; // free buffer added to a first subscription (not a trial: payment comes first)
 const PLANS = { basic: { name: 'Basic', month: 2000, year: 10000 }, api: { name: 'With API integration', month: 2000, year: 12000 } };
+
+// ---------- monthly backup: one ZIP with orders, payments, every invoice as a PDF, and the full data
+const CRC_T = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = buf => { let c = 0xFFFFFFFF; for (let i = 0; i < buf.length; i++) c = CRC_T[(c ^ buf[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function zipOf(files) { // files: [{ name, data: Buffer }] stored without compression
+  const parts = [], cen = []; let off = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.name, 'utf8'), d = Buffer.isBuffer(f.data) ? f.data : Buffer.from(f.data), crc = crc32(d);
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x0800, 6); h.writeUInt16LE(0, 8); h.writeUInt16LE(0, 10); h.writeUInt16LE(0x21, 12); h.writeUInt32LE(crc, 14); h.writeUInt32LE(d.length, 18); h.writeUInt32LE(d.length, 22); h.writeUInt16LE(name.length, 26); h.writeUInt16LE(0, 28);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x0800, 8); c.writeUInt16LE(0, 10); c.writeUInt16LE(0, 12); c.writeUInt16LE(0x21, 14); c.writeUInt32LE(crc, 16); c.writeUInt32LE(d.length, 20); c.writeUInt32LE(d.length, 24); c.writeUInt16LE(name.length, 28); c.writeUInt32LE(off, 42);
+    parts.push(h, name, d); cen.push(c, name); off += 30 + name.length + d.length;
+  }
+  const cd = Buffer.concat(cen), e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+  return Buffer.concat([...parts, cd, e]);
+}
+const csvOf = (head, rows) => { const q = x => '"' + String(x == null ? '' : x).replace(/"/g, '""').replace(/^([=+\-@])/, "'$1") + '"'; return [head.map(q).join(',')].concat(rows.map(r => r.map(q).join(','))).join('\n'); };
+async function backupDue(u) {
+  if (!u || u.demo || u.orgId === DEMO_ORG) return false;
+  const s = (await db.get('settings', 'main')) || {};
+  const ref = s.lastBackupAt || (s.subscription && s.subscription.since) || s.trialStart || '';
+  return !!ref && Date.now() - Date.parse(ref) > 30 * 864e5;
+}
 async function billingOf(u) {
   if (!u.orgId || u.orgId === 'main' || u.orgId === DEMO_ORG || u.demo) return { state: 'exempt' };
   const s = await db.get('settings', 'main');
@@ -178,6 +200,7 @@ async function authed(req, url, min) {
   if (RANK[u.role] < RANK[min]) throw new HttpErr(403, 'Your role cannot do this');
   db.setOrg(u.orgId);
   if (req.method && req.method !== 'GET' && req.method !== 'HEAD' && !(url && /\/billing\b/.test(url.pathname))) {
+    if (await backupDue(u)) throw new HttpErr(428, u.role === 'owner' ? 'Your monthly backup is due. Download it to carry on.' : 'The monthly backup is due. Ask the owner to download it, then you can carry on.');
     const bl = await billingOf(u);
     if (bl.state === 'expired') throw new HttpErr(402, bl.noTrial ? (bl.existing ? 'Subscribe to continue using your app. Everything you entered is safe and can still be viewed.' : 'Subscribe to a monthly plan to set up your business and start adding things. Everything is read-only until then.') : 'Your 3-day free trial has ended. Subscribe to keep adding and changing things. Everything you entered is safe and can still be viewed.');
   }
@@ -720,7 +743,7 @@ async function route(req, res) {
   if (a === 'billing' && !b && m === 'GET') {
     const me = await authed(req, url, 'uploader');
     const st0 = (await db.get('settings', 'main')) || {}, ref0 = st0.lastBackupAt || (st0.subscription && st0.subscription.since) || st0.trialStart || '';
-    const backup = { at: st0.lastBackupAt || '', due: me.role === 'owner' && !me.demo && me.orgId !== DEMO_ORG && !!ref0 && Date.now() - Date.parse(ref0) > 30 * 864e5 };
+    const backup = { at: st0.lastBackupAt || '', due: await backupDue(me) };
     return send(res, 200, { backup, billing: await billingOf(me), plans: PLANS, trialDays: TRIAL_DAYS, online: !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) });
   }
   // Online payment through Razorpay (works once RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are set in Vercel; until then the subscribe request is used)
@@ -1495,6 +1518,25 @@ async function route(req, res) {
   }
 
   // ----- backup (owner): everything in one file, kept as evidence. Passwords, keys and screenshot files are left out.
+  if (a === 'data' && b === 'backup' && m === 'GET' && url.searchParams.get('format') === 'zip') {
+    const me = await authed(req, url, 'owner');
+    const st = await getSettings(), orders = await db.all('orders'), pays = await db.all('payments'), invs = await db.all('invoices'), files = [];
+    const ov = orders.map(o => ({ o, v: orderView(o, pays.filter(p => p.orderCode === o.code)) }));
+    files.push({ name: 'orders.csv', data: csvOf(['Order', 'Client', 'Status', 'Created', 'Total', 'Collected', 'Outstanding', 'Validated', 'Manually validated', 'Not validated'], ov.map(({ o, v }) => [o.code, o.customer, o.status, String(o.created || '').slice(0, 10), v.total, v.collected, v.outstanding, v.validated, v.manual, v.notValidated])) });
+    files.push({ name: 'payments.csv', data: csvOf(['Order', 'Seq', 'Date', 'Mode', 'Amount', 'Status', 'Invoice', 'By'], pays.map(p => [p.orderCode, p.seq, String(p.date || '').slice(0, 10), p.mode, p.amount, p.status, p.invoiceNo || '', p.createdByName || p.createdBy || ''])) });
+    let n = 0;
+    for (const { o, v } of ov) { const inv = invs.find(i => i.orderCode === o.code); if (!inv) continue; try { files.push({ name: 'invoices/' + String(inv.no).replace(/[^\w.-]/g, '_') + '.pdf', data: invoicePdf(o, v, inv, st, pays.filter(p => p.orderCode === o.code)) }); n++; } catch (e) { /* one bad invoice must not stop the backup */ } }
+    const trim = v => typeof v === 'string' ? (v.length > 20000 ? '[file left out of the backup]' : v) : Array.isArray(v) ? v.map(trim) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /^(pw|key|secret)$/i.test(k) ? '[removed]' : trim(x)])) : v;
+    const tables = {}; for (const t of ['orders', 'payments', 'invoices', 'users', 'audit', 'requests', 'settings']) tables[t] = (await db.all(t)).map(trim);
+    files.push({ name: 'all-data.json', data: JSON.stringify({ app: 'Profitline', exportedAt: new Date().toISOString(), exportedBy: me.name, tables }, null, 2) });
+    const nowIso = new Date().toISOString();
+    await db.update('settings', 'main', { lastBackupAt: nowIso }).catch(() => {});
+    if (!(await db.get('settings', 'main'))) await db.insert('settings', { id: 'main', lastBackupAt: nowIso });
+    await audit(me, 'backup_downloaded', 'data', 'all', `zip: ${orders.length} orders, ${pays.length} payments, ${n} invoices`);
+    const buf = zipOf(files);
+    res.statusCode = 200; res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename="profitline-backup-${nowIso.slice(0, 10)}.zip"`); res.setHeader('Content-Length', buf.length);
+    return res.end(buf);
+  }
   if (a === 'data' && b === 'backup' && m === 'GET') {
     const me = await authed(req, url, 'owner');
     const trim = v => typeof v === 'string' ? (v.length > 20000 ? '[file left out of the backup]' : v) : Array.isArray(v) ? v.map(trim) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /^(pw|key|secret)$/i.test(k) ? '[removed]' : trim(x)])) : v;
