@@ -174,7 +174,8 @@ async function backupDue(u) {
   if (!u || u.demo || u.orgId === DEMO_ORG) return false;
   const s = (await db.get('settings', 'main')) || {};
   const ref = s.lastBackupAt || (s.subscription && s.subscription.since) || s.trialStart || '';
-  return !!ref && Date.now() - Date.parse(ref) > 30 * 864e5;
+  const now = new Date(), firstOfMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  return !!ref && Date.parse(ref) < firstOfMonth; // due from the 1st of each month until an overall backup is downloaded
 }
 async function billingOf(u) {
   if (!u.orgId || u.orgId === 'main' || u.orgId === DEMO_ORG || u.demo) return { state: 'exempt' };
@@ -744,6 +745,14 @@ async function route(req, res) {
     const me = await authed(req, url, 'uploader');
     const st0 = (await db.get('settings', 'main')) || {}, ref0 = st0.lastBackupAt || (st0.subscription && st0.subscription.since) || st0.trialStart || '';
     const backup = { at: st0.lastBackupAt || '', due: await backupDue(me) };
+    if (backup.due && RANK[me.role] >= RANK.manager) { // once a month, tell owners and managers (first of the month)
+      const ym = new Date().toISOString().slice(0, 7);
+      if (st0.backupNotifiedMonth !== ym) {
+        await db.update('settings', 'main', { backupNotifiedMonth: ym }).catch(() => {});
+        await notify('role:owner', 'Monthly backup due. Download your backup from Reports (Download backup). The app stays locked until you do.');
+        await notify('role:manager', 'Monthly backup due. Ask the owner to download it from Reports. The app stays locked until then.');
+      }
+    }
     return send(res, 200, { backup, billing: await billingOf(me), plans: PLANS, trialDays: TRIAL_DAYS, online: !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) });
   }
   // Online payment through Razorpay (works once RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are set in Vercel; until then the subscribe request is used)
