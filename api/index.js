@@ -1520,21 +1520,21 @@ async function route(req, res) {
   // ----- backup (owner): everything in one file, kept as evidence. Passwords, keys and screenshot files are left out.
   if (a === 'data' && b === 'backup' && m === 'GET' && url.searchParams.get('format') === 'zip') {
     const me = await authed(req, url, 'owner');
-    const st = await getSettings(), orders = await db.all('orders'), pays = await db.all('payments'), invs = await db.all('invoices'), files = [];
+    const rawP = url.searchParams.get('period') || 'all', per = /^\d{4}(-\d{2})?$/.test(rawP) ? rawP : 'all';
+    const st = await getSettings(), orders = (await db.all('orders')).filter(o => per === 'all' || String(o.created || '').startsWith(per)), codes = new Set(orders.map(o => o.code)), pays = (await db.all('payments')).filter(p => per === 'all' || codes.has(p.orderCode)), invs = (await db.all('invoices')).filter(i => per === 'all' || codes.has(i.orderCode)), files = [];
     const ov = orders.map(o => ({ o, v: orderView(o, pays.filter(p => p.orderCode === o.code)) }));
     files.push({ name: 'orders.csv', data: csvOf(['Order', 'Client', 'Status', 'Created', 'Total', 'Collected', 'Outstanding', 'Validated', 'Manually validated', 'Not validated'], ov.map(({ o, v }) => [o.code, o.customer, o.status, String(o.created || '').slice(0, 10), v.total, v.collected, v.outstanding, v.validated, v.manual, v.notValidated])) });
     files.push({ name: 'payments.csv', data: csvOf(['Order', 'Seq', 'Date', 'Mode', 'Amount', 'Status', 'Invoice', 'By'], pays.map(p => [p.orderCode, p.seq, String(p.date || '').slice(0, 10), p.mode, p.amount, p.status, p.invoiceNo || '', p.createdByName || p.createdBy || ''])) });
     let n = 0;
     for (const { o, v } of ov) { const inv = invs.find(i => i.orderCode === o.code); if (!inv) continue; try { files.push({ name: 'invoices/' + String(inv.no).replace(/[^\w.-]/g, '_') + '.pdf', data: invoicePdf(o, v, inv, st, pays.filter(p => p.orderCode === o.code)) }); n++; } catch (e) { /* one bad invoice must not stop the backup */ } }
     const trim = v => typeof v === 'string' ? (v.length > 20000 ? '[file left out of the backup]' : v) : Array.isArray(v) ? v.map(trim) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /^(pw|key|secret)$/i.test(k) ? '[removed]' : trim(x)])) : v;
-    const tables = {}; for (const t of ['orders', 'payments', 'invoices', 'users', 'audit', 'requests', 'settings']) tables[t] = (await db.all(t)).map(trim);
+    const tables = {}; for (const t of ['orders', 'payments', 'invoices', 'users', 'audit', 'requests', 'settings']) tables[t] = (await db.all(t)).filter(r => per === 'all' || !({ orders: 1, payments: 1, invoices: 1 })[t] || codes.has(r.code || r.orderCode)).map(trim);
     files.push({ name: 'all-data.json', data: JSON.stringify({ app: 'Profitline', exportedAt: new Date().toISOString(), exportedBy: me.name, tables }, null, 2) });
     const nowIso = new Date().toISOString();
-    await db.update('settings', 'main', { lastBackupAt: nowIso }).catch(() => {});
-    if (!(await db.get('settings', 'main'))) await db.insert('settings', { id: 'main', lastBackupAt: nowIso });
-    await audit(me, 'backup_downloaded', 'data', 'all', `zip: ${orders.length} orders, ${pays.length} payments, ${n} invoices`);
+    if (per === 'all') { await db.update('settings', 'main', { lastBackupAt: nowIso }).catch(() => {}); if (!(await db.get('settings', 'main'))) await db.insert('settings', { id: 'main', lastBackupAt: nowIso }); }
+    await audit(me, 'backup_downloaded', 'data', per, `zip ${per}: ${orders.length} orders, ${pays.length} payments, ${n} invoices`);
     const buf = zipOf(files);
-    res.statusCode = 200; res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename="profitline-backup-${nowIso.slice(0, 10)}.zip"`); res.setHeader('Content-Length', buf.length);
+    res.statusCode = 200; res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename="profitline-backup-${per}-${nowIso.slice(0, 10)}.zip"`); res.setHeader('Content-Length', buf.length);
     return res.end(buf);
   }
   if (a === 'data' && b === 'backup' && m === 'GET') {
