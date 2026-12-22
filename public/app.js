@@ -97,8 +97,8 @@ function shell(active, inner) {
   items.push(['#/add', 'Add payment', 'For a later instalment on an order that already exists.'], ['#/mine', mgr ? 'My entries' : 'My submissions', mgr ? 'Payments you entered yourself, with their status.' : 'The orders and payments you have sent in, with their status.'], ['#/inbox', 'Inbox' + (S.unread ? `<span class="pill">${S.unread}</span>` : ''), 'Updates for you: approvals, changes asked for and alerts.']);
   items.push(['#/invoices', 'Invoices', 'Every invoice, to view or download as a PDF.']);
   if (mgr) items.push(['#/audit', 'Audit log']);
-  if (mgr) items.push(['#/reports', 'Reports']);
-  if (u.role === 'owner') items.push(['#/team', 'Team'], ['#/settings', 'Settings']);
+  if (mgr) items.push(['#/reports', 'Reports'], ['#/team', 'Team']);
+  if (u.role === 'owner') items.push(['#/settings', 'Settings']);
   items.push(['#/help', 'Help', 'Step-by-step guide: what to enter in each field.']);
   if (u.builder) items.push(['#/builder', 'Builder', 'Every business\'s feedback and usage numbers, in one place. Only you see this.']);
   if (mgr) items.push(['#/feedback', 'Feedback / Escalate', 'Give feedback, or escalate an issue with a screenshot. AI reviews it first.']);
@@ -140,7 +140,7 @@ function viewLogin() {
   ${setup ? '' : '<p style="text-align:center;margin-top:12px;font-size:14px"><a href="#/login" id="fgt" style="text-decoration:underline">Forgot password?</a></p>'}
   ${first ? '' : `<p style="text-align:center;margin-top:14px;font-size:14px"><a href="#/login" id="swm" style="text-decoration:underline">${su ? 'Already have an account? Sign in' : 'Setting up for the first time? Subscribe and set up your account'}</a></p>`}
   ${demo ? '<div class="note" style="margin-top:16px"><b>Demo logins</b><div style="margin-top:4px">Usernames: owner, manager, uploader. Password: demo1234</div></div>' : ''}
-  <p class="muted" style="font-size:13px;margin-top:16px">Uploaders add payments. Managers see balances and confirm cash. Owners manage people and settings.</p></div>`,
+  <p class="muted" style="font-size:13px;margin-top:16px">Uploaders add payments. Managers see balances and confirm cash. Owners manage settings and everyone. Managers add and manage uploaders.</p></div>`,
     after() {
       const f = document.getElementById('lf');
       const td = document.getElementById('trydemo');
@@ -462,11 +462,11 @@ function viewHelp(tab) {
 }
 
 async function viewTeam() {
-  const { users } = await api('GET', 'users');
-  const rows = users.map(u => `<div class="tr" style="min-width:560px"><div class="c1"><b>${esc(u.name)}</b><div class="muted" style="font-size:13px">${esc(u.username)}</div></div><div class="c" style="text-transform:capitalize">${esc(u.role)}</div><div class="c">${u.active ? '<span class="badge good">Active</span>' : '<span class="badge">Disabled</span>'}</div><div class="c1" style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn s" data-act="userReset" data-id="${u.id}">Reset password</button>${u.role === 'uploader' ? `<button class="btn s" data-act="teamView" data-id="${u.id}" data-on="${u.teamView ? 1 : 0}">${u.teamView ? 'Team view: on' : 'Allow team view'}</button>` : ''}${u.id === S.user.id ? '' : `<button class="btn s ${u.active ? 'd' : ''}" data-act="userToggle" data-id="${u.id}" data-active="${u.active ? 1 : 0}">${u.active ? 'Disable' : 'Enable'}</button>`}</div></div>`).join('');
+  const { users } = await api('GET', 'users'), isOwner = S.user.role === 'owner';
+  const rows = users.map(u => `<div class="tr" style="min-width:560px"><div class="c1"><b>${esc(u.name)}</b><div class="muted" style="font-size:13px">${esc(u.username)}</div></div><div class="c" style="text-transform:capitalize">${esc(u.role)}</div><div class="c">${u.active ? '<span class="badge good">Active</span>' : '<span class="badge">Disabled</span>'}</div><div class="c1" style="display:flex;gap:6px;flex-wrap:wrap">${!isOwner && u.role !== 'uploader' ? '' : `<button class="btn s" data-act="userReset" data-id="${u.id}">Reset password</button>${u.role === 'uploader' ? `<button class="btn s" data-act="teamView" data-id="${u.id}" data-on="${u.teamView ? 1 : 0}">${u.teamView ? 'Team view: on' : 'Allow team view'}</button>` : ''}${u.id === S.user.id ? '' : `<button class="btn s ${u.active ? 'd' : ''}" data-act="userToggle" data-id="${u.id}" data-active="${u.active ? 1 : 0}">${u.active ? 'Disable' : 'Enable'}</button>`}`}</div></div>`).join('');
   return { active: '#/team', html: `<div class="head"><div><h1>Team</h1><div class="muted">Uploaders add payments. Managers see balances and confirm cash. Owners manage people and settings.</div></div></div>
   ${rolesCard()}<div class="grid2"><div class="card a"><div class="tbl"><div class="tr h" style="min-width:560px"><div class="c1">Person</div><div class="c">Role</div><div class="c">Status</div><div class="c1"></div></div>${rows}</div></div>
-  <div class="card b"><h2 style="margin-bottom:12px">Add a person</h2><form id="uf"><div class="field"><label for="un1">Name</label><input id="un1" class="in" required></div><div class="field"><label for="uu">Username</label><input id="uu" class="in" autocapitalize="none" required></div><div class="field"><label for="up">Password <span class="opt">(at least 8 characters)</span></label><input id="up" type="password" class="in" autocomplete="new-password" required></div><div class="field"><label for="ur">Role</label><select id="ur" class="in"><option value="uploader">Uploader</option><option value="manager">Manager</option><option value="owner">Owner</option></select></div><div class="err" id="uerr" style="min-height:18px"></div><button class="btn p" type="submit">Add person</button></form></div></div>`,
+  <div class="card b"><h2 style="margin-bottom:12px">Add a person</h2><form id="uf"><div class="field"><label for="un1">Name</label><input id="un1" class="in" required></div><div class="field"><label for="uu">Username</label><input id="uu" class="in" autocapitalize="none" required></div><div class="field"><label for="up">Password <span class="opt">(at least 8 characters)</span></label><input id="up" type="password" class="in" autocomplete="new-password" required></div><div class="field"><label for="ur">Role</label><select id="ur" class="in"><option value="uploader">Uploader</option>${isOwner ? '<option value="manager">Manager</option><option value="owner">Owner</option>' : ''}</select></div><div class="err" id="uerr" style="min-height:18px"></div><button class="btn p" type="submit">Add person</button></form></div></div>`,
     after() {
       document.getElementById('uf').addEventListener('submit', async e => {
         e.preventDefault(); const er = document.getElementById('uerr'); er.textContent = '';
@@ -562,7 +562,7 @@ async function render() {
     else if (a === 'statement') v = await viewStatement();
     else if (a === 'audit') v = await viewAudit();
     else if (a === 'builder' && S.user.builder) v = await viewBuilder();
-    else if (a === 'team' && owner) v = await viewTeam();
+    else if (a === 'team' && mgr) v = await viewTeam();
     else if (a === 'settings' && owner) v = await viewSettings();
     else if (a === 'reports' && mgr) v = await viewReports();
     else return goReplace('#/');

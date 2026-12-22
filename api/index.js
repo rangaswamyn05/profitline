@@ -828,10 +828,11 @@ async function route(req, res) {
     }
   }
   if (a === 'users') {
-    const me = await authed(req, url, 'owner');
-    if (!b && m === 'GET') return send(res, 200, { users: (await db.all('users')).map(pubUser) });
+    const me = await authed(req, url, 'manager'), isOwner = me.role === 'owner'; // managers can add and manage uploaders only
+    if (!b && m === 'GET') return send(res, 200, { users: (await db.all('users')).filter(x => isOwner || x.role !== 'owner').map(pubUser) });
     if (!b && m === 'POST') {
       const body = await readBody(req);
+      if (!isOwner && body.role !== 'uploader') throw new HttpErr(403, 'Managers can add uploaders. Ask the owner to add managers.');
       const username = lc(body.username);
       if (!body.name || !/^[a-z0-9._-]{3,30}$/.test(username)) throw new HttpErr(400, 'Name and a username (3 to 30 letters or numbers) are required');
       if (String(body.password || '').length < 8) throw new HttpErr(400, 'Password must be at least 8 characters');
@@ -845,6 +846,7 @@ async function route(req, res) {
       const u = await db.get('users', b);
       if (!u) throw new HttpErr(404, 'User not found');
       const body = await readBody(req);
+      if (!isOwner && (u.role !== 'uploader' || (body.role && body.role !== 'uploader'))) throw new HttpErr(403, 'Managers can manage uploaders only. Ask the owner for this change.');
       const patch = {};
       if (body.role) { if (!RANK[body.role]) throw new HttpErr(400, 'Bad role'); patch.role = body.role; }
       if (typeof body.active === 'boolean') patch.active = body.active;
