@@ -522,13 +522,22 @@ async function viewTeam() {
 
 // ---------- actions ----------
 const ACT = {
-  async invZip() {
+  async repXlsx(el) {
     try {
-      const k = (document.getElementById('izk') || {}).value || 'all', per = k === 'month' ? (document.getElementById('izm') || {}).value || 'all' : k === 'year' ? (document.getElementById('izy') || {}).value || 'all' : 'all';
+      const per = (el && el.dataset && el.dataset.period) || 'all';
+      const r = await fetch('/api/data/report-xlsx?period=' + encodeURIComponent(per), { headers: S.tok ? { Authorization: 'Bearer ' + S.tok } : {} });
+      if (!r.ok) { let j = {}; try { j = await r.json(); } catch (e) { /* not json */ } throw new Error(j.error || 'Could not download the report. Please try again.'); }
+      const url = URL.createObjectURL(await r.blob()), a = document.createElement('a'); a.href = url; a.download = 'report-' + per + '-' + new Date().toISOString().slice(0, 10) + '.xlsx'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast('Report downloaded'); if (per === 'all' && S.backup) { S.backup.reportDone = true; if (S.backup.invoicesDone) S.backup.due = false; render(); }
+    } catch (ex) { toast(ex.message, true); }
+  },
+  async invZip(el) {
+    try {
+      const k = (el && el.dataset && el.dataset.period) ? 'all' : (document.getElementById('izk') || {}).value || 'all', per = k === 'month' ? (document.getElementById('izm') || {}).value || 'all' : k === 'year' ? (document.getElementById('izy') || {}).value || 'all' : 'all';
       const r = await fetch('/api/data/invoices-zip?period=' + encodeURIComponent(per), { headers: S.tok ? { Authorization: 'Bearer ' + S.tok } : {} });
       if (!r.ok) { let j = {}; try { j = await r.json(); } catch (e) { /* not json */ } throw new Error(j.error || 'Could not download the invoices. Please try again.'); }
       const url = URL.createObjectURL(await r.blob()), a = document.createElement('a'); a.href = url; a.download = 'invoices-' + per + '-' + new Date().toISOString().slice(0, 10) + '.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
-      toast('Invoices downloaded');
+      toast('Invoices downloaded'); if (per === 'all' && S.backup) { S.backup.invoicesDone = true; if (S.backup.reportDone) S.backup.due = false; render(); }
     } catch (ex) { toast(ex.message, true); }
   },
   poEdit(el) { S.poEdit = el.dataset.id; render(); window.scrollTo(0, 0); },
@@ -665,8 +674,8 @@ function trialBanner() {
 // Monthly backup. When it is due the app is locked (full-screen) until the owner downloads it.
 function backupBanner() {
   const b = S.backup; if (!b || !b.due || !S.user) return '';
-  const owner = S.user.role === 'owner';
-  return `<div style="position:fixed;inset:0;z-index:9999;background:rgba(16,24,40,.78);display:flex;align-items:center;justify-content:center;padding:20px"><div class="card" style="max-width:460px;text-align:center"><h2 style="margin-top:0">Monthly backup due</h2><p>${b.at ? 'Your last backup was on ' + new Date(b.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : 'You have not downloaded a backup yet.'} The backup has every order, payment and invoice.</p>${owner ? '<button type="button" class="btn p" data-act="backup" data-period="all" style="width:100%">Download backup (overall)</button><p class="muted" style="font-size:13px">The app opens again once the file is downloaded.</p>' : '<p><b>Ask the owner to download it. The app opens again after that.</b></p>'}</div></div>`;
+  const owner = S.user.role === 'owner', tick = d => d ? ' ✓ Done' : '';
+  return `<div style="position:fixed;inset:0;z-index:9999;background:rgba(16,24,40,.78);display:flex;align-items:center;justify-content:center;padding:20px"><div class="card" style="max-width:460px;text-align:center"><h2 style="margin-top:0">Monthly download due</h2><p>Download both files to keep a copy of your data. The app opens again when both are done.</p>${owner ? `<button type="button" class="btn p" data-act="repXlsx" data-period="all" style="width:100%;margin-bottom:10px">Download report (Excel: Receipts and Payments)${tick(b.reportDone)}</button><button type="button" class="btn p" data-act="invZip" data-period="all" style="width:100%">Download invoices (ZIP)${tick(b.invoicesDone)}</button>` : '<p><b>Ask the owner to download them. The app opens again after that.</b></p>'}</div></div>`;
 }
 function setupBanner() {
   const st = S.setupSteps; if (!st || S.setupDone || !S.user || S.user.role !== 'owner') return '';

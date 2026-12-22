@@ -169,13 +169,32 @@ function zipOf(files) { // files: [{ name, data: Buffer }] stored without compre
   const cd = Buffer.concat(cen), e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
   return Buffer.concat([...parts, cd, e]);
 }
+
+// Minimal .xlsx writer (several tabs, text and number cells) built on the same ZIP writer
+const xmlEsc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+const colName = i => { let s = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + ((i - 1) % 26)) + s; return s; };
+function xlsxOf(sheets) { // sheets: [{ name, rows: [[cell,...],...] }] (first row = header)
+  const sheetXml = rows => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' + rows.map((r, ri) => `<row r="${ri + 1}">` + r.map((v, ci) => { const ref = colName(ci) + (ri + 1); return typeof v === 'number' && isFinite(v) ? `<c r="${ref}"><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`; }).join('') + '</row>').join('') + '</sheetData></worksheet>';
+  const files = [
+    { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '</Types>' },
+    { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+    { name: 'xl/workbook.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' + sheets.map((s, i) => `<sheet name="${xmlEsc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets></workbook>' },
+    { name: 'xl/_rels/workbook.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') + '</Relationships>' },
+    ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(s.rows) }))
+  ];
+  return zipOf(files);
+}
 const csvOf = (head, rows) => { const q = x => '"' + String(x == null ? '' : x).replace(/"/g, '""').replace(/^([=+\-@])/, "'$1") + '"'; return [head.map(q).join(',')].concat(rows.map(r => r.map(q).join(','))).join('\n'); };
-async function backupDue(u) {
+async function backupDue(u) { // due from the 1st of each month until BOTH the report and the invoices (overall) are downloaded
   if (!u || u.demo || u.orgId === DEMO_ORG) return false;
-  const s = (await db.get('settings', 'main')) || {};
-  const ref = s.lastBackupAt || (s.subscription && s.subscription.since) || s.trialStart || '';
-  const now = new Date(), firstOfMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
-  return !!ref && Date.parse(ref) < firstOfMonth; // due from the 1st of each month until an overall backup is downloaded
+  const s = (await db.get('settings', 'main')) || {}, st = await backupState(s);
+  return st.due;
+}
+async function backupState(s) {
+  const now = new Date(), first = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1), t = x => (x ? Date.parse(x) || 0 : 0);
+  const base = (s.subscription && s.subscription.since) || s.trialStart || s.lastBackupAt || '';
+  const reportDone = Math.max(t(s.lastBackupAt), t(s.lastReportAt)) >= first, invoicesDone = Math.max(t(s.lastBackupAt), t(s.lastInvoicesAt)) >= first;
+  return { reportDone, invoicesDone, due: !!base && t(base) < first && !(reportDone && invoicesDone), at: s.lastBackupAt || s.lastReportAt || s.lastInvoicesAt || '' };
 }
 async function billingOf(u) {
   if (!u.orgId || u.orgId === 'main' || u.orgId === DEMO_ORG || u.demo) return { state: 'exempt' };
@@ -743,8 +762,8 @@ async function route(req, res) {
   // ----- free trial and subscription
   if (a === 'billing' && !b && m === 'GET') {
     const me = await authed(req, url, 'uploader');
-    const st0 = (await db.get('settings', 'main')) || {}, ref0 = st0.lastBackupAt || (st0.subscription && st0.subscription.since) || st0.trialStart || '';
-    const backup = { at: st0.lastBackupAt || '', due: await backupDue(me) };
+    const st0 = (await db.get('settings', 'main')) || {}, bs = await backupState(st0), skip = !!(me.demo || me.orgId === DEMO_ORG);
+    const backup = { at: bs.at, due: bs.due && !skip, reportDone: bs.reportDone, invoicesDone: bs.invoicesDone };
     if (backup.due && RANK[me.role] >= RANK.manager) { // once a month, tell owners and managers (first of the month)
       const ym = new Date().toISOString().slice(0, 7);
       if (st0.backupNotifiedMonth !== ym) {
@@ -1568,12 +1587,27 @@ async function route(req, res) {
   }
 
   // ----- backup (owner): everything in one file, kept as evidence. Passwords, keys and screenshot files are left out.
+  if (a === 'data' && b === 'report-xlsx' && m === 'GET') { // one Excel file, two tabs: Receipts (money in) and Payments (money out)
+    const me = await authed(req, url, 'manager');
+    const rawP = url.searchParams.get('period') || 'all', per = /^\d{4}(-\d{2})?$/.test(rawP) ? rawP : 'all', inP = d => per === 'all' || String(d || '').startsWith(per);
+    const orders = await db.all('orders'), byCode = Object.fromEntries(orders.map(o => [o.code, o]));
+    const rec = (await db.all('payments')).filter(p => inP(p.date || p.created)).sort((x, y) => String(x.date || '').localeCompare(String(y.date || '')));
+    const out = (await db.all('requests')).filter(r => r.kind === 'payout' && inP(r.date)).sort((x, y) => String(x.date || '').localeCompare(String(y.date || '')));
+    const rSheet = [['Date', 'Order', 'Client', 'Payment no.', 'Mode', 'Amount', 'Status', 'Transaction ID', 'Reference no.', 'Paid by', 'Note']].concat(rec.map(p => [String(p.date || '').slice(0, 10), p.orderCode, (byCode[p.orderCode] || {}).customer || '', p.seq || '', p.mode || '', +p.amount || 0, p.status || '', p.txnId || '', p.refNo || '', p.payer || '', p.note || '']));
+    const pSheet = [['Date', 'Paid to', 'Mode', 'Amount', 'Transaction ID', 'Department', 'Note', 'Added by']].concat(out.map(r => [String(r.date || '').slice(0, 10), r.payee || '', r.mode || '', +r.amount || 0, r.txnId || '', r.department || '', r.note || '', r.by || '']));
+    if (per === 'all') { await db.update('settings', 'main', { lastReportAt: new Date().toISOString() }).catch(() => {}); if (!(await db.get('settings', 'main'))) await db.insert('settings', { id: 'main', lastReportAt: new Date().toISOString() }); }
+    await audit(me, 'report_downloaded', 'report', per, `${rec.length} receipts, ${out.length} payments`);
+    const buf = xlsxOf([{ name: 'Receipts', rows: rSheet }, { name: 'Payments', rows: pSheet }]);
+    res.statusCode = 200; res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); res.setHeader('Content-Disposition', `attachment; filename="report-${per}.xlsx"`); res.setHeader('Content-Length', buf.length);
+    return res.end(buf);
+  }
   if (a === 'data' && b === 'invoices-zip' && m === 'GET') { // every invoice as a PDF in one ZIP (managers and owners); does not count as the monthly backup
     const me = await authed(req, url, 'manager');
     const rawP = url.searchParams.get('period') || 'all', per = /^\d{4}(-\d{2})?$/.test(rawP) ? rawP : 'all';
     const st = await getSettings(), orders = (await db.all('orders')).filter(o => per === 'all' || String(o.created || '').startsWith(per)), pays = await db.all('payments'), invs = await db.all('invoices'), files = [];
     for (const o of orders) { const inv = invs.find(i => i.orderCode === o.code); if (!inv) continue; const op = pays.filter(p => p.orderCode === o.code); try { files.push({ name: String(inv.no).replace(/[^\w.-]/g, '_') + '.pdf', data: invoicePdf(o, orderView(o, op), inv, st, op) }); } catch (e) { /* skip one bad invoice */ } }
     if (!files.length) throw new HttpErr(404, 'No invoices for this period');
+    if (per === 'all') { await db.update('settings', 'main', { lastInvoicesAt: new Date().toISOString() }).catch(() => {}); if (!(await db.get('settings', 'main'))) await db.insert('settings', { id: 'main', lastInvoicesAt: new Date().toISOString() }); }
     await audit(me, 'invoices_downloaded', 'data', per, `${files.length} invoices`);
     const buf = zipOf(files), day = new Date().toISOString().slice(0, 10);
     res.statusCode = 200; res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename="invoices-${per}-${day}.zip"`); res.setHeader('Content-Length', buf.length);
