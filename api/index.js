@@ -153,7 +153,7 @@ async function ensureDemoOrg() {
 // The original business and the demo are exempt. There is no payment gateway yet: the owner asks to subscribe and the builder switches the plan on after payment is received.
 const TRIAL_DAYS = 3; // only for businesses created before the free trial was removed; new sign-ups get none (noTrial)
 const FREE_DAYS = 5; // free buffer added to a first subscription (not a trial: payment comes first)
-const PLANS = { basic: { name: 'Basic', month: 1000, year: 10000 }, api: { name: 'With API integration', month: 1200, year: 12000 } };
+const PLANS = { basic: { name: 'Basic', month: 2000, year: 10000 }, api: { name: 'With API integration', month: 2000, year: 12000 } };
 async function billingOf(u) {
   if (!u.orgId || u.orgId === 'main' || u.orgId === DEMO_ORG || u.demo) return { state: 'exempt' };
   const s = await db.get('settings', 'main');
