@@ -97,7 +97,8 @@ function shell(active, inner) {
   items.push(['#/add', 'Add payment', 'For a later instalment on an order that already exists.'], ['#/mine', mgr ? 'My entries' : 'My submissions', mgr ? 'Payments you entered yourself, with their status.' : 'The orders and payments you have sent in, with their status.'], ['#/inbox', 'Inbox' + (S.unread ? `<span class="pill">${S.unread}</span>` : ''), 'Updates for you: approvals, changes asked for and alerts.']);
   items.push(['#/invoices', 'Invoices', 'Every invoice, to view or download as a PDF.']);
   if (mgr) items.push(['#/audit', 'Audit log']);
-  if (u.role === 'owner') items.push(['#/reports', 'Reports'], ['#/team', 'Team'], ['#/settings', 'Settings']);
+  if (mgr) items.push(['#/reports', 'Reports']);
+  if (u.role === 'owner') items.push(['#/team', 'Team'], ['#/settings', 'Settings']);
   items.push(['#/help', 'Help', 'Step-by-step guide: what to enter in each field.']);
   if (u.builder) items.push(['#/builder', 'Builder', 'Every business\'s feedback and usage numbers, in one place. Only you see this.']);
   if (mgr) items.push(['#/feedback', 'Feedback / Escalate', 'Give feedback, or escalate an issue with a screenshot. AI reviews it first.']);
@@ -563,7 +564,7 @@ async function render() {
     else if (a === 'builder' && S.user.builder) v = await viewBuilder();
     else if (a === 'team' && owner) v = await viewTeam();
     else if (a === 'settings' && owner) v = await viewSettings();
-    else if (a === 'reports' && owner) v = await viewReports();
+    else if (a === 'reports' && mgr) v = await viewReports();
     else return goReplace('#/');
   } catch (ex) { if (my !== rid) return; v = { active: '', html: `<div class="note bad">${esc(ex.message)}</div><p><a class="btn" href="#/">Back to start</a></p>` }; }
   if (my !== rid || !S.user) return;
@@ -607,8 +608,8 @@ function trialBanner() {
 // Monthly backup. When it is due the app is locked (full-screen) until the owner downloads it.
 function backupBanner() {
   const b = S.backup; if (!b || !b.due || !S.user) return '';
-  const owner = S.user.role === 'owner';
-  return `<div style="position:fixed;inset:0;z-index:9999;background:rgba(16,24,40,.78);display:flex;align-items:center;justify-content:center;padding:20px"><div class="card" style="max-width:460px;text-align:center"><h2 style="margin-top:0">Monthly backup due</h2><p>${b.at ? 'Your last backup was on ' + new Date(b.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : 'You have not downloaded a backup yet.'} The backup has every order, payment and invoice.</p>${owner ? '<button type="button" class="btn p" data-act="backup" data-period="all" style="width:100%">Download backup (overall)</button><p class="muted" style="font-size:13px">The app opens again once the file is downloaded.</p>' : '<p><b>Ask the owner to download it. The app opens again after that.</b></p>'}</div></div>`;
+  const owner = RANK[S.user.role] >= RANK.manager;
+  return `<div style="position:fixed;inset:0;z-index:9999;background:rgba(16,24,40,.78);display:flex;align-items:center;justify-content:center;padding:20px"><div class="card" style="max-width:460px;text-align:center"><h2 style="margin-top:0">Monthly backup due</h2><p>${b.at ? 'Your last backup was on ' + new Date(b.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : 'You have not downloaded a backup yet.'} The backup has every order, payment and invoice.</p>${owner ? '<button type="button" class="btn p" data-act="backup" data-period="all" style="width:100%">Download backup (overall)</button><p class="muted" style="font-size:13px">The app opens again once the file is downloaded.</p>' : '<p><b>Ask your manager or owner to download it. The app opens again after that.</b></p>'}</div></div>`;
 }
 function setupBanner() {
   const st = S.setupSteps; if (!st || S.setupDone || !S.user || S.user.role !== 'owner') return '';
