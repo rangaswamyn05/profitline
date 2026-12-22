@@ -930,7 +930,7 @@ async function route(req, res) {
     if (!b && m === 'GET') {
       const mgrView = RANK[me.role] >= RANK.manager;
       const rows = (await db.all('requests')).filter(r => r.kind === 'payout' && (mgrView || r.byId === me.id)).sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')) || String(y.created || '').localeCompare(String(x.created || '')));
-      return send(res, 200, { payouts: rows.map(r => ({ id: r.id, payee: r.payee, amount: r.amount, date: r.date, mode: r.mode, note: r.note || '', department: r.department || '', imageId: r.imageId || '', by: r.by })), total: r2(rows.reduce((s, r) => s + (+r.amount || 0), 0)) });
+      return send(res, 200, { payouts: rows.map(r => ({ id: r.id, payee: r.payee, amount: r.amount, date: r.date, mode: r.mode, note: r.note || '', department: r.department || '', txnId: r.txnId || '', imageId: r.imageId || '', by: r.by })), total: r2(rows.reduce((s, r) => s + (+r.amount || 0), 0)) });
     }
     if (b && m === 'PATCH') {
       const r0 = await db.get('requests', b);
@@ -943,6 +943,7 @@ async function route(req, res) {
       if (body.mode !== undefined && ['cash', 'upi', 'bank', 'card', 'cheque', 'other'].includes(body.mode)) patch.mode = body.mode;
       if (body.note !== undefined) patch.note = String(body.note).slice(0, 300);
       if (body.department !== undefined) patch.department = String(body.department).trim().slice(0, 60);
+      if (body.txnId !== undefined) patch.txnId = String(body.txnId).trim().slice(0, 60);
       if (body.imageId) { if (!(await db.get('images', String(body.imageId)))) throw new HttpErr(400, 'Screenshot not found, please attach it again'); patch.imageId = String(body.imageId); }
       await db.update('requests', b, { ...patch, editedBy: me.name, editedAt: new Date().toISOString() });
       await audit(me, 'payout_updated', 'payout', b, `${r0.payee} ${r0.amount} -> ${patch.payee || r0.payee} ${patch.amount != null ? patch.amount : r0.amount}`);
@@ -956,7 +957,7 @@ async function route(req, res) {
       const mode = ['cash', 'upi', 'bank', 'card', 'cheque', 'other'].includes(body.mode) ? body.mode : 'other';
       const imageId = String(body.imageId || '');
       if (imageId && !(await db.get('images', imageId))) throw new HttpErr(400, 'Screenshot not found, please attach it again');
-      const r = await db.insert('requests', { kind: 'payout', status: 'recorded', payee, amount, date, mode, note: String(body.note || '').slice(0, 300), department: String(body.department || '').trim().slice(0, 60), imageId, by: me.name, byId: me.id });
+      const r = await db.insert('requests', { kind: 'payout', status: 'recorded', payee, amount, date, mode, note: String(body.note || '').slice(0, 300), department: String(body.department || '').trim().slice(0, 60), txnId: String(body.txnId || '').trim().slice(0, 60), imageId, by: me.name, byId: me.id });
       await audit(me, 'payout_added', 'payout', r.id, `${payee} ${amount} ${mode}`);
       return send(res, 200, { ok: true, id: r.id });
     }
