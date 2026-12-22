@@ -220,7 +220,7 @@ async function authed(req, url, min) {
   if (RANK[u.role] < RANK[min]) throw new HttpErr(403, 'Your role cannot do this');
   db.setOrg(u.orgId);
   if (req.method && req.method !== 'GET' && req.method !== 'HEAD' && !(url && /\/billing\b/.test(url.pathname))) {
-    if (await backupDue(u)) throw new HttpErr(428, u.role === 'owner' ? 'Your monthly backup is due. Download it to carry on.' : 'The monthly backup is due. Ask the owner to download it, then you can carry on.');
+    if (await backupDue(u)) throw new HttpErr(428, u.role === 'owner' ? 'Your monthly download is due. Download the report and the invoices to carry on.' : 'The monthly download is due. Ask the owner to download the report and invoices, then you can carry on.');
     const bl = await billingOf(u);
     if (bl.state === 'expired') throw new HttpErr(402, bl.noTrial ? (bl.existing ? 'Subscribe to continue using your app. Everything you entered is safe and can still be viewed.' : 'Subscribe to a monthly plan to set up your business and start adding things. Everything is read-only until then.') : 'Your 3-day free trial has ended. Subscribe to keep adding and changing things. Everything you entered is safe and can still be viewed.');
   }
@@ -768,8 +768,8 @@ async function route(req, res) {
       const ym = new Date().toISOString().slice(0, 7);
       if (st0.backupNotifiedMonth !== ym) {
         await db.update('settings', 'main', { backupNotifiedMonth: ym }).catch(() => {});
-        await notify('role:owner', 'Monthly backup due. Download it from Reports (Download backup). The app stays locked until it is downloaded.');
-        await notify('role:manager', 'Monthly backup due. Ask the owner to download it. The app stays locked until then.');
+        await notify('role:owner', 'Monthly download due. Download the report and the invoices. The app stays locked until both are downloaded.');
+        await notify('role:manager', 'Monthly download due. Ask the owner to download the report and invoices. The app stays locked until then.');
       }
     }
     return send(res, 200, { backup, billing: await billingOf(me), plans: PLANS, trialDays: TRIAL_DAYS, online: !!(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) });
