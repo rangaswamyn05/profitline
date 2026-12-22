@@ -524,7 +524,7 @@ async function viewTeam() {
 const ACT = {
   async invZip() {
     try {
-      const per = (document.getElementById('izp') || {}).value || 'all';
+      const k = (document.getElementById('izk') || {}).value || 'all', per = k === 'month' ? (document.getElementById('izm') || {}).value || 'all' : k === 'year' ? (document.getElementById('izy') || {}).value || 'all' : 'all';
       const r = await fetch('/api/data/invoices-zip?period=' + encodeURIComponent(per), { headers: S.tok ? { Authorization: 'Bearer ' + S.tok } : {} });
       if (!r.ok) { let j = {}; try { j = await r.json(); } catch (e) { /* not json */ } throw new Error(j.error || 'Could not download the invoices. Please try again.'); }
       const url = URL.createObjectURL(await r.blob()), a = document.createElement('a'); a.href = url; a.download = 'invoices-' + per + '-' + new Date().toISOString().slice(0, 10) + '.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
