@@ -92,9 +92,10 @@ function backBtn(fallback) { return `<button class="back" data-act="back" data-f
 function shell(active, inner) {
   const u = S.user; const mgr = RANK[u.role] >= RANK.manager;
   const items = [];
-  if (mgr) items.push(['#/', 'Dashboard'], ['#/orders', 'Orders'], ['#/payments', 'Payments'], ['#/review', 'Review' + (S.badge ? `<span class="pill">${S.badge}</span>` : '')], ['#/statement', 'Statement']);
+  if (mgr) items.push(['#/', 'Dashboard'], ['#/orders', 'Orders'], ['#/payments', 'Receipts'], ['#/review', 'Review' + (S.badge ? `<span class="pill">${S.badge}</span>` : '')], ['#/statement', 'Statement']);
   if (!mgr) items.push(['#/home', 'Home', 'Your orders: what is collected, what is outstanding and who to chase next.'], ['#/new-order', 'New order', 'Start here for a new customer booking: phone number, order total and the first advance screenshot.']);
-  items.push(['#/add', 'Add payment', 'For a later instalment on an order that already exists.'], ['#/mine', mgr ? 'My entries' : 'My submissions', mgr ? 'Payments you entered yourself, with their status.' : 'The orders and payments you have sent in, with their status.'], ['#/inbox', 'Inbox' + (S.unread ? `<span class="pill">${S.unread}</span>` : ''), 'Updates for you: approvals, changes asked for and alerts.']);
+  items.push(['#/add', 'Add receipt', 'For a later instalment on an order that already exists.'], ['#/mine', mgr ? 'My entries' : 'My submissions', mgr ? 'Payments you entered yourself, with their status.' : 'The orders and payments you have sent in, with their status.'], ['#/inbox', 'Inbox' + (S.unread ? `<span class="pill">${S.unread}</span>` : ''), 'Updates for you: approvals, changes asked for and alerts.']);
+  items.push(['#/payouts', 'Payments', 'Money the business pays out. Add a payment and attach its screenshot.']);
   items.push(['#/invoices', 'Invoices', 'Every invoice, to view or download as a PDF.']);
   if (mgr) items.push(['#/audit', 'Audit log']);
   if (mgr) items.push(['#/reports', 'Reports'], ['#/team', 'Team']);
@@ -231,7 +232,7 @@ async function viewPayments() {
   const { payments } = await api('GET', 'payments' + (st ? '?status=' + st : ''));
   const rows = payments.map(p => `<a class="tr" href="#/orders/${encodeURIComponent(p.orderCode)}" style="min-width:760px"><div class="c" style="flex:1.2">${esc(fdate(p.date))}</div><div class="c1"><b>${esc(p.orderCode)}</b><div class="muted" style="font-size:13px">${esc(p.customer)}</div></div><div class="c">${esc(MODE[p.mode] || p.mode)}</div><div class="c r"><b>${inr(p.amount)}</b></div><div class="c" style="color:var(--muted);word-break:break-all">${esc(p.txnId || '')}</div><div class="c">${esc(p.createdByName || '')}</div><div class="c">${statusBadge(p)}</div></a>`).join('');
   const opts = [['', 'All'], ['client_reported', 'Validation pending'], ['verified', 'Verified'], ['owner', 'Waiting for the owner'], ['cash_confirmed', 'Cash approved'], ['flagged', 'Flagged'], ['rejected', 'Rejected']].map(([v, t]) => `<option value="${v}" ${v === st ? 'selected' : ''}>${t}</option>`).join('');
-  return { active: '#/payments', html: `<div class="head"><div><h1>Payments</h1><div class="muted">${payments.length} shown</div>${S.user.role !== 'uploader' && payments.some(p => p.status === 'client_reported') ? '<a class="btn s p" href="#/statement" style="margin-top:8px">⬆ Upload statement to validate the pending ones</a>' : ''}</div><div><label for="pf" class="muted" style="display:inline;margin-right:8px">Show</label><select id="pf" class="in" style="width:auto">${opts}</select></div></div><div class="card"><div class="tbl"><div class="tr h" style="min-width:760px"><div class="c" style="flex:1.2">Date</div><div class="c1">Order</div><div class="c">Mode</div><div class="c r">Amount</div><div class="c">Reference</div><div class="c">Logged by</div><div class="c">Status</div></div>${rows || '<p class="muted" style="padding:12px 0">Nothing here.</p>'}</div></div>`,
+  return { active: '#/payments', html: `<div class="head"><div><h1>Receipts</h1><div class="muted">${payments.length} shown · money coming in</div>${S.user.role !== 'uploader' && payments.some(p => p.status === 'client_reported') ? '<a class="btn s p" href="#/statement" style="margin-top:8px">⬆ Upload statement to validate the pending ones</a>' : ''}</div><div><label for="pf" class="muted" style="display:inline;margin-right:8px">Show</label><select id="pf" class="in" style="width:auto">${opts}</select></div></div><div class="card"><div class="tbl"><div class="tr h" style="min-width:760px"><div class="c" style="flex:1.2">Date</div><div class="c1">Order</div><div class="c">Mode</div><div class="c r">Amount</div><div class="c">Reference</div><div class="c">Logged by</div><div class="c">Status</div></div>${rows || '<p class="muted" style="padding:12px 0">Nothing here.</p>'}</div></div>`,
     after() { document.getElementById('pf').addEventListener('change', e => { S.pfilter = e.target.value; render(); }); } };
 }
 
@@ -461,6 +462,32 @@ function viewHelp(tab) {
   <div class="card"><h2 style="margin-bottom:6px">${esc(cur[1])}</h2><div class="muted" style="margin-bottom:10px">${esc(cur[2])}</div><table style="width:100%;border-collapse:collapse"><tbody>${rows}</tbody></table><p style="margin-top:14px">${esc(cur[4])}</p></div>` };
 }
 
+
+// ---------- Payments (money paid out). Money coming in is Receipts. ----------
+async function viewPayouts() {
+  const d = await api('GET', 'payouts'), today = new Date().toISOString().slice(0, 10), mgr = RANK[S.user.role] >= RANK.manager;
+  const rows = d.payouts.map(p => `<div class="tr" style="min-width:560px"><div class="c1"><b>${esc(p.payee)}</b><div class="muted" style="font-size:13px">${esc(p.note)}${mgr ? (p.note ? ' · ' : '') + 'by ' + esc(p.by) : ''}</div></div><div class="c">${new Date(p.date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div><div class="c" style="text-transform:uppercase">${esc(p.mode)}</div><div class="c"><b>${inr(p.amount)}</b></div><div class="c">${p.imageId ? `<a href="/api/images/${esc(p.imageId)}?t=${encodeURIComponent(S.tok)}" target="_blank" rel="noopener" style="text-decoration:underline">Screenshot</a>` : ''}</div></div>`).join('') || '<p class="muted" style="padding:12px">No payments yet.</p>';
+  return { active: '#/payouts', html: `<div class="head"><div><h1>Payments</h1><div class="muted">Money the business pays out. Money coming in is under Receipts. Total ${inr(d.total)}.</div></div></div>
+  <div class="grid2"><div class="card a"><div class="tbl"><div class="tr h" style="min-width:560px"><div class="c1">Paid to</div><div class="c">Date</div><div class="c">Mode</div><div class="c">Amount</div><div class="c">Proof</div></div>${rows}</div></div>
+  <div class="card b"><h2 style="margin-bottom:12px">Add a payment</h2><form id="pof"><div class="field"><label for="po1">Paid to</label><input id="po1" class="in" required></div><div class="field"><label for="po2">Amount</label><input id="po2" class="in" inputmode="decimal" required></div><div class="field"><label for="po3">Date</label><input id="po3" type="date" class="in" value="${today}" required></div><div class="field"><label for="po4">Paid by</label><select id="po4" class="in"><option value="upi">UPI</option><option value="bank">Bank transfer</option><option value="cash">Cash</option><option value="card">Card</option><option value="cheque">Cheque</option><option value="other">Other</option></select></div><div class="field"><label for="po5">Note <span class="opt">(optional)</span></label><input id="po5" class="in"></div><div class="field"><label for="po6">Upload screenshot <span class="opt">(optional)</span></label><input id="po6" type="file" accept="image/*"></div><div class="err" id="poerr" style="min-height:18px"></div><button class="btn p" type="submit">Save payment</button></form></div></div>`,
+    after() {
+      document.getElementById('pof').addEventListener('submit', async e => {
+        e.preventDefault(); const er = document.getElementById('poerr'); er.textContent = '';
+        try {
+          let imageId = ''; const f = document.getElementById('po6').files[0];
+          if (f) {
+            const du = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => no(new Error('Could not read that file')); fr.readAsDataURL(f); });
+            const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Please choose a photo or screenshot')); i.src = du; });
+            const k = Math.min(1, 1800 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            imageId = (await api('POST', 'images', { dataUrl: c.toDataURL('image/jpeg', 0.82) })).id;
+          }
+          await api('POST', 'payouts', { payee: document.getElementById('po1').value, amount: document.getElementById('po2').value, date: document.getElementById('po3').value, mode: document.getElementById('po4').value, note: document.getElementById('po5').value, imageId });
+          toast('Payment saved'); render();
+        } catch (ex) { er.textContent = ex.message; }
+      });
+    } };
+}
+
 async function viewTeam() {
   const { users } = await api('GET', 'users'), isOwner = S.user.role === 'owner';
   const rows = users.map(u => `<div class="tr" style="min-width:560px"><div class="c1"><b>${esc(u.name)}</b><div class="muted" style="font-size:13px">${esc(u.username)}</div></div><div class="c" style="text-transform:capitalize">${esc(u.role)}</div><div class="c">${u.active ? '<span class="badge good">Active</span>' : '<span class="badge">Disabled</span>'}</div><div class="c1" style="display:flex;gap:6px;flex-wrap:wrap">${!isOwner && u.role !== 'uploader' ? '' : `<button class="btn s" data-act="userReset" data-id="${u.id}">Reset password</button>${u.role === 'uploader' ? `<button class="btn s" data-act="teamView" data-id="${u.id}" data-on="${u.teamView ? 1 : 0}">${u.teamView ? 'Team view: on' : 'Allow team view'}</button>` : ''}${u.id === S.user.id ? '' : `<button class="btn s ${u.active ? 'd' : ''}" data-act="userToggle" data-id="${u.id}" data-active="${u.active ? 1 : 0}">${u.active ? 'Disable' : 'Enable'}</button>`}`}</div></div>`).join('');
@@ -549,6 +576,7 @@ async function render() {
     else if (a === 'new-order') v = await viewNewOrder();
     else if (a === 'mine') v = await viewMine();
     else if (a === 'invoices') v = await viewInvoices();
+    else if (a === 'payouts') v = await viewPayouts();
     else if (a === 'inbox') v = await viewInbox();
     else if (a === 'help') v = viewHelp(b);
     else if (a === 'subscribe') v = await viewSubscribe();

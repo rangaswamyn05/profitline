@@ -924,6 +924,28 @@ async function route(req, res) {
     }
   }
 
+  // ----- payments out (money the business pays). Money coming in is called Receipts.
+  if (a === 'payouts') {
+    const me = await authed(req, url, 'uploader');
+    if (!b && m === 'GET') {
+      const mgrView = RANK[me.role] >= RANK.manager;
+      const rows = (await db.all('requests')).filter(r => r.kind === 'payout' && (mgrView || r.byId === me.id)).sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')) || String(y.created || '').localeCompare(String(x.created || '')));
+      return send(res, 200, { payouts: rows.map(r => ({ id: r.id, payee: r.payee, amount: r.amount, date: r.date, mode: r.mode, note: r.note || '', imageId: r.imageId || '', by: r.by })), total: r2(rows.reduce((s, r) => s + (+r.amount || 0), 0)) });
+    }
+    if (!b && m === 'POST') {
+      const body = await readBody(req), amount = Math.round(Number(body.amount) * 100) / 100, payee = String(body.payee || '').trim().slice(0, 120);
+      if (!payee) throw new HttpErr(400, 'Enter who was paid');
+      if (!(amount > 0)) throw new HttpErr(400, 'Enter the amount paid');
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? body.date : new Date().toISOString().slice(0, 10);
+      const mode = ['cash', 'upi', 'bank', 'card', 'cheque', 'other'].includes(body.mode) ? body.mode : 'other';
+      const imageId = String(body.imageId || '');
+      if (imageId && !(await db.get('images', imageId))) throw new HttpErr(400, 'Screenshot not found, please attach it again');
+      const r = await db.insert('requests', { kind: 'payout', status: 'recorded', payee, amount, date, mode, note: String(body.note || '').slice(0, 300), imageId, by: me.name, byId: me.id });
+      await audit(me, 'payout_added', 'payout', r.id, `${payee} ${amount} ${mode}`);
+      return send(res, 200, { ok: true, id: r.id });
+    }
+  }
+
   // ----- images
   if (a === 'images') {
     if (!b && m === 'POST') {
