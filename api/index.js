@@ -235,7 +235,7 @@ async function billingOf(u) {
   const request = (s && s.subRequest) || null;
   let sub = s && s.subscription;
   if (sub && sub.subscriptionId && (!sub.lastSync || Date.now() - +new Date(sub.lastSync) > 600000) && (!sub.until || +new Date(sub.until) < Date.now() + 2 * 864e5)) sub = await syncSub(s);
-  if (sub && sub.active && (!sub.until || +new Date(sub.until) > Date.now())) return { state: 'subscribed', plan: sub.plan || '', term: sub.term || '', until: sub.until || '', autoRenew: !!sub.autoRenew, request };
+  if (sub && sub.active && (!sub.until || +new Date(sub.until) > Date.now())) return { state: 'subscribed', plan: sub.plan || '', term: sub.term || '', until: sub.until || '', autoRenew: !!sub.autoRenew, fresh: !!(s && s.noTrial), request };
   if (sub && sub.active && sub.until) return { state: 'expired', daysLeft: 0, renewal: true, plan: sub.plan || '', term: sub.term || '', until: sub.until, request };
   const end = new Date(+new Date(start) + TRIAL_DAYS * 864e5), left = Math.ceil((end - Date.now()) / 864e5);
   return { state: left > 0 ? 'trial' : 'expired', daysLeft: Math.max(0, left), trialEnds: end.toISOString(), request };

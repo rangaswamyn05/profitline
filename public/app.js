@@ -471,7 +471,7 @@ async function viewSubscribe() {
   const status = bl.state === 'subscribed' ? `<div class="note good"><b>You are subscribed</b>${bl.plan && P[bl.plan] ? ': ' + esc(P[bl.plan].name) + ', billed ' + esc(bl.term) + 'ly' : ''}.${bl.until ? ' Paid until ' + new Date(bl.until).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) + '.' : ''}${bl.autoRenew ? ' Renews every month until you cancel.' + (owner ? ' <a href="#/subscribe" data-act="stopRenew" style="text-decoration:underline">Stop auto-renew</a>' : '') : ''}</div>`
     : bl.state === 'exempt' ? '<div class="note">This business does not need a plan.' + (bl.optional ? ' You can still subscribe if you want to.' : '') + '</div>'
     : bl.state === 'trial' ? `<div class="note warn"><b>Free trial: ${bl.daysLeft} day${bl.daysLeft === 1 ? '' : 's'} left.</b> Ends ${new Date(bl.trialEnds).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}. Subscribe any time to carry on without a break.</div>`
-    : `<div class="note bad"><b>${bl.existing ? 'Subscribe to continue using your app.' : bl.noTrial ? 'Subscribe to set up your business.' : bl.renewal ? 'Your plan has ended.' : 'Your free trial has ended.'}</b> ${bl.existing ? 'You can still view everything. Choose a monthly plan below to carry on.' : bl.noTrial ? 'Choose a monthly plan below to set up your business and start using Profitline.' : 'You can still view everything. ' + (bl.renewal ? 'Renew' : 'Subscribe') + ' to add and change things again.'}</div>`;
+    : `<div class="note bad"><b>${bl.existing ? 'Subscribe to continue using your app.' : bl.noTrial ? 'Subscribe to continue and use the service.' : bl.renewal ? 'Your plan has ended.' : 'Your free trial has ended.'}</b> ${bl.existing ? 'You can still view everything. Choose a monthly plan below to carry on.' : bl.noTrial ? 'Choose a monthly plan below to start using Profitline. You can also fill in your business details first.' : 'You can still view everything. ' + (bl.renewal ? 'Renew' : 'Subscribe') + ' to add and change things again.'}</div>`;
   const asked = bl.request && bl.state !== 'subscribed' ? `<div class="note good">Request received: ${esc((P[bl.request.plan] || {}).name || '')}, ${esc(bl.request.term)}ly. We will contact you with payment details and switch your plan on.</div>` : '';
   const card = (k) => `<div class="card"><h2 style="margin-bottom:4px">${esc(P[k].name)}</h2><div class="muted" style="margin-bottom:12px">${k === 'api' ? 'Everything in Basic, plus sync with your other business systems.' : 'Orders, payments, bank checks, invoices and roles.'}</div>
     <div style="font-size:26px;font-weight:700;margin-bottom:14px">${inr(P[k].month)} <span class="muted" style="font-size:14px;font-weight:400">a month</span></div>
@@ -689,7 +689,17 @@ async function render() {
     S.billingAt = Date.now();
     api('GET', 'billing').then(r => { const o = S.billing, n = r.billing, ob = S.backup && S.backup.due; S.billing = n; S.backup = r.backup || null; if (!o || o.state !== n.state || o.daysLeft !== n.daysLeft || ob !== !!(S.backup && S.backup.due)) render(); }).catch(() => { /* the banner is a convenience */ });
   }
-  if (S.billing && S.billing.state === 'expired' && S.user.role === 'owner' && location.hash !== '#/subscribe') {
+  // A new business has two steps before it can use the app, in either order: choose a plan and pay, and fill in its business details.
+  if (S.billing && S.user.role === 'owner') {
+    const bl0 = S.billing, h0 = location.hash, freshNew = (bl0.state === 'expired' && bl0.noTrial && !bl0.existing) || (bl0.state === 'subscribed' && bl0.fresh);
+    if (freshNew && S.user.role === 'owner') {
+      if (S.detailsAt === undefined || Date.now() - S.detailsAt > 15000 || S.lastHash !== h0) { S.detailsAt = Date.now(); try { const st = (await api('GET', 'settings')).settings, b = st.business || {}; S.detailsDone = !!((b.name || st.businessName) && b.address && b.gstRate && (b.taxId || b.taxNA) && (b.gstRate !== 'GST registered (regular)' || (b.gstMode && b.gstPct !== ''))); } catch (e) { /* keep last */ } }
+      const okHash = /^#\/(help)/.test(h0);
+      if (bl0.state === 'expired' && !okHash && h0 !== '#/subscribe' && h0 !== '#/settings') return goReplace('#/subscribe');
+      if (bl0.state === 'subscribed' && !S.detailsDone && !okHash && h0 !== '#/settings') { toast('Fill in your business details to start using the app.', true); return goReplace('#/settings'); }
+    }
+  }
+  if (S.billing && S.billing.state === 'expired' && S.user.role === 'owner' && location.hash !== '#/subscribe' && !(S.billing.noTrial && !S.billing.existing && location.hash === '#/settings')) {
     // A brand-new business stays on the Plan page until it subscribes; an older business is sent there once and can still view its data.
     const fresh = S.billing.noTrial && !S.billing.existing;
     if (fresh && !/^#\/(help)/.test(location.hash)) return goReplace('#/subscribe');
@@ -722,7 +732,7 @@ async function setupSteps() {
 function trialBanner() {
   const b = S.billing; if (!b || !S.user || (b.state !== 'trial' && b.state !== 'expired')) return '';
   const owner = S.user.role === 'owner';
-  if (b.state === 'expired') return `<div class="note bad" style="border-radius:0;text-align:center"><b>${b.existing ? 'Subscribe to continue using your app.' : b.noTrial ? 'Subscribe to a monthly plan to set up your business.' : b.renewal ? 'Your plan has ended.' : 'Your 3-day free trial has ended.'}</b> ${b.existing ? 'You can view everything, but adding and changing are paused.' : b.noTrial ? 'You can save your business details now. Adding and changing start once you subscribe.' : 'You can view everything, but adding and changing are paused.'} ${owner ? '<a class="btn s p" href="#/subscribe" style="margin-left:8px">Subscribe</a>' : 'Ask the owner to subscribe.'}</div>`;
+  if (b.state === 'expired') return `<div class="note bad" style="border-radius:0;text-align:center"><b>${b.existing ? 'Subscribe to continue using your app.' : b.noTrial ? 'Subscribe to continue and use the service.' : b.renewal ? 'Your plan has ended.' : 'Your 3-day free trial has ended.'}</b> ${b.existing ? 'You can view everything, but adding and changing are paused.' : b.noTrial ? 'You can save your business details now. Adding and changing start once you subscribe.' : 'You can view everything, but adding and changing are paused.'} ${owner ? '<a class="btn s p" href="#/subscribe" style="margin-left:8px">Subscribe</a>' : 'Ask the owner to subscribe.'}</div>`;
   if (b.daysLeft > 5 && !owner) return '';
   return `<div class="note" style="border-radius:0;text-align:center;background:#EAF6F3">Free trial: <b>${b.daysLeft} day${b.daysLeft === 1 ? '' : 's'} left.</b> ${owner ? '<a class="btn s" href="#/subscribe" style="margin-left:8px">See plans and subscribe</a>' : ''}</div>`;
 }
