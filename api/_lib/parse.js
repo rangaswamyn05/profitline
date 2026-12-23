@@ -85,7 +85,16 @@ function findAmounts(text) {
     const mm = /(?:^|\s)[%¥€]\s?([0-9][0-9,]*(?:\.\d{1,2})?)(?=\s|$)/.exec(l);
     if (mm && mm[1].replace(/[,.]/g, '').length <= 9) { const n = toNum(mm[1]); if (n > 0) out.push(n); }
   }
-  return out;
+  if (out.length) return out;
+  // the amount sits at the end of a line with a name or account in front ("BLR Photography 5,000", "XXXXXX5625 25,000"); the rupee sign may have been read as a digit
+  const cand = [];
+  for (const l of text.split(/\n/)) {
+    const mm = /[A-Za-z@]\S*\s+[%¥€₹=]?\s?([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.\d{1,2})?|[0-9]{1,3}\.\d{2})\s*[^\w\s]*\s*$/.exec(l);
+    if (mm) { const n = toNum(mm[1]); if (n > 0) cand.push(n); }
+  }
+  // a number that is another one with one extra leading digit is the same amount with the rupee sign read as a digit: keep the shorter
+  const keep = cand.filter(y => !cand.some(x => x < y && String(y).length === String(x).length + 1 && String(y).endsWith(String(x))));
+  return Object.assign(keep, { unsure: true });
 }
 
 const STOP = /^(completed|success|successful|failed|pending|powered|unified|bank|paid|sent|credited|debited|status|date|remarks|transaction|reply|advance|to|from|upi|details|reference|ref|payment)\b/i;
@@ -119,7 +128,7 @@ function parseUpi(raw) {
 
   const amts = findAmounts(text);
   if (amts.length) out.amount = amts[0];
-  if (amts.length && amts.unsure) { out.amountUnsure = true; const st = String(out.amount); if (st.length > 1 && st[0] === '2' && Number(st.slice(1)) > 0) out.altAmount = Number(st.slice(1)); }
+  if (amts.length && amts.unsure) { out.amountUnsure = true; const st = String(out.amount); if (st.length > 1 && /[27]/.test(st[0]) && Number(st.slice(1)) > 0) out.altAmount = Number(st.slice(1)); }
   out.candidates = [...new Set(amts)].slice(0, 5);
   { const pm = /(?:^|[^\d])(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5})(?!\d)/.exec(text.replace(/\S*@\S*/g, ' ').replace(/XXXX\d+/gi, '')); if (pm) out.phone = pm[1].replace(/\D/g, ''); }
 

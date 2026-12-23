@@ -123,7 +123,7 @@ async function readShot(P, file, redraw) {
     else {
       const p = r.parsed;
       if (p.amount) P.amount = String(p.amount);
-      { const st = String(p.amount || ''), alt = p.altAmount || (r.source === 'browser' && st.length > 1 && st[0] === '2' && Number(st.slice(1)) > 0 ? Number(st.slice(1)) : 0);
+      { const st = String(p.amount || ''), alt = p.altAmount || (r.source === 'browser' && st.length > 1 && /[27]/.test(st[0]) && Number(st.slice(1)) > 0 ? Number(st.slice(1)) : 0);
         P.amtAlts = (p.amountUnsure || r.source === 'browser') && p.amount ? [...new Set([p.amount, alt].filter(Boolean))] : []; P.amtOk = false; P.rawText = r.rawText || ''; }
       if (p.date) { P.date = p.date; P.time = p.time || ''; }
       if (p.txnId) P.txnId = p.txnId; if (p.refNo) P.refNo = p.refNo;

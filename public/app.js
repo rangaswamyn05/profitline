@@ -510,7 +510,7 @@ async function viewPayouts() {
           const du = await downscale(f); shotId = (await api('POST', 'images', { dataUrl: du })).id;
           const r = await ocrAny(shotId, du), p = (r && r.parsed) || {}, set = (id, v) => { if (v) document.getElementById(id).value = v; };
           set('po2', p.amount ? String(p.amount) : '');
-          { const st = String(p.amount || ''), alt = p.altAmount || (r.source === 'browser' && st.length > 1 && st[0] === '2' && Number(st.slice(1)) > 0 ? Number(st.slice(1)) : 0); amtAlts = (p.amountUnsure || r.source === 'browser') && p.amount ? [...new Set([p.amount, alt].filter(Boolean))] : []; amtOk = !amtAlts.length; amtBox(); } set('po3', p.date); set('po8', p.txnId || p.refNo); set('po1', p.payee);
+          { const st = String(p.amount || ''), alt = p.altAmount || (r.source === 'browser' && st.length > 1 && /[27]/.test(st[0]) && Number(st.slice(1)) > 0 ? Number(st.slice(1)) : 0); amtAlts = (p.amountUnsure || r.source === 'browser') && p.amount ? [...new Set([p.amount, alt].filter(Boolean))] : []; amtOk = !amtAlts.length; amtBox(); } set('po3', p.date); set('po8', p.txnId || p.refNo); set('po1', p.payee);
           if (p.mode === 'transfer') document.getElementById('po4').value = 'bank';
           pt.textContent = f.name + ' added' + (p.amount || p.date || p.txnId ? '. Amount, date and ID filled in. Please check them.' : '. Could not read it, please type the details.');
         } catch (ex) { pt.textContent = f.name + ' added'; er.textContent = 'Could not read the screenshot. Please type the details.'; }
