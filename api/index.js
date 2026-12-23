@@ -13,6 +13,7 @@ const UNVERIFIED = ['client_reported', 'cash_pending'];
 const MODES = ['upi', 'transfer', 'cheque', 'card', 'cash'];
 const r2 = n => Math.round(Number(n) * 100) / 100;
 const lc = s => String(s || '').trim().toLowerCase();
+const unm = s => lc(s).replace(/\s+/g, ''); // usernames never hold spaces
 
 class HttpErr extends Error { constructor(code, msg, extra) { super(msg); this.code = code; this.extra = extra; } }
 function send(res, code, obj) {
@@ -704,9 +705,9 @@ async function route(req, res) {
     const body = await readBody(req);
     const key = 'signup|' + (req.headers['x-forwarded-for'] || '');
     if (tooMany(key)) throw new HttpErr(429, 'Too many sign-ups from here. Try again later.');
-    const biz = String(body.business || '').trim().slice(0, 80), username = lc(body.username);
+    const biz = String(body.business || '').trim().slice(0, 80), username = unm(body.username);
     if (!biz) throw new HttpErr(400, 'Enter your business name');
-    if (!String(body.name || '').trim() || !/^[a-z0-9._-]{3,30}$/.test(username)) throw new HttpErr(400, 'Enter your name and a username (3 to 30 letters or numbers)');
+    if (!String(body.name || '').trim() || !/^[a-z0-9._-]{3,30}$/.test(username)) throw new HttpErr(400, 'Enter your name and a username of 3 to 30 letters or numbers, with no spaces');
     if (String(body.password || '').length < 8) throw new HttpErr(400, 'Password must be at least 8 characters');
     if ((await db.allGlobal('users')).some(x => x.username === username)) throw new HttpErr(409, 'That username is taken. Please choose another.');
     if (!fails.has(key)) fails.set(key, []); fails.get(key).push(Date.now());
@@ -747,7 +748,7 @@ async function route(req, res) {
     if (code.length < 12) throw new HttpErr(400, 'Password reset is not switched on yet. The person who runs the app adds a RESET_CODE (12 or more characters) in Vercel, then it works.');
     const key = 'reset|' + (req.headers['x-forwarded-for'] || '');
     if (tooMany(key)) throw new HttpErr(429, 'Too many attempts. Try again in a few minutes.');
-    const uname = lc(body.username), pw = String(body.password || '');
+    const uname = unm(body.username), pw = String(body.password || '');
     const u = (await db.all('users')).find(x => x.username === uname && x.active !== false && !x.demo);
     const a1 = Buffer.from(String(body.code || '')), b1 = Buffer.from(code);
     const okCode = a1.length === b1.length && require('crypto').timingSafeEqual(a1, b1);
@@ -854,8 +855,8 @@ async function route(req, res) {
     if (!b && m === 'POST') {
       const body = await readBody(req);
       if (!isOwner && body.role !== 'uploader') throw new HttpErr(403, 'Managers can add uploaders. Ask the owner to add managers.');
-      const username = lc(body.username);
-      if (!body.name || !/^[a-z0-9._-]{3,30}$/.test(username)) throw new HttpErr(400, 'Name and a username (3 to 30 letters or numbers) are required');
+      const username = unm(body.username);
+      if (!body.name || !/^[a-z0-9._-]{3,30}$/.test(username)) throw new HttpErr(400, 'Enter a name and a username of 3 to 30 letters or numbers, with no spaces');
       if (String(body.password || '').length < 8) throw new HttpErr(400, 'Password must be at least 8 characters');
       if (!RANK[body.role]) throw new HttpErr(400, 'Choose a role');
       if ((await db.allGlobal('users')).some(x => x.username === username)) throw new HttpErr(409, 'That username is taken');
