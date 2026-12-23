@@ -501,9 +501,9 @@ async function viewSettings() {
   const a = s.connectors.api, b = s.business, lm = s.limits;
   let planCard = ''; try {
     const bd = await api('GET', 'billing'), bl = bd.billing, fd = t => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
-    if (bl && bl.state !== 'exempt' || (bl && bl.optional)) {
-      const txt = bl.state === 'subscribed' ? '<b style="color:#067647">Subscribed</b>' + (bl.until ? ' · paid until ' + fd(bl.until) : '') + (bl.autoRenew ? ' · renews every month until you cancel' : '') : bl.state === 'exempt' ? 'No plan needed. You can subscribe if you want to.' : '<b style="color:#B42318">Not subscribed</b>. Subscribe to keep adding and changing things.';
-      planCard = `<div class="card" style="margin:12px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h2 style="margin:0 0 2px">Plan and billing</h2><div class="muted">${txt}</div></div><a class="btn p" href="#/subscribe">${bl.state === 'subscribed' ? 'Manage plan' : 'Subscribe'}</a></div>`;
+    if (bl) {
+      const txt = bl.state === 'subscribed' ? '<b style="color:#067647">Subscribed</b>' + (bl.until ? ' · paid until ' + fd(bl.until) : '') + (bl.autoRenew ? ' · renews every month until you cancel' : '') : bl.state === 'exempt' ? (bl.optional ? 'No plan needed. You can subscribe if you want to.' : 'This business does not need a plan.') : '<b style="color:#B42318">Not subscribed</b>. Subscribe to keep adding and changing things.';
+      planCard = `<div class="card" style="margin:12px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h2 style="margin:0 0 2px">Plan and billing</h2><div class="muted">${txt}</div></div>${bl.state === 'exempt' && !bl.optional ? '' : `<a class="btn p" href="#/subscribe">${bl.state === 'subscribed' ? 'Manage plan' : 'Subscribe'}</a>`}</div>`;
     }
   } catch (e) { /* the page works without it */ }
   const sel = (id, list, cur, blank) => `<select id="${id}" class="in">${blank ? '<option value="">Choose…</option>' : ''}${list.map(x => { const v = Array.isArray(x) ? x[0] : x, t = Array.isArray(x) ? x[1] : x; return `<option value="${esc(v)}" ${v === cur || (cur && String(cur).length >= 8 && String(v).startsWith(cur)) ? 'selected' : ''}>${esc(t || 'Choose…')}</option>`; }).join('')}</select>`;
