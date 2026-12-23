@@ -645,7 +645,12 @@ async function render() {
     S.billingAt = Date.now();
     api('GET', 'billing').then(r => { const o = S.billing, n = r.billing, ob = S.backup && S.backup.due; S.billing = n; S.backup = r.backup || null; if (!o || o.state !== n.state || o.daysLeft !== n.daysLeft || ob !== !!(S.backup && S.backup.due)) render(); }).catch(() => { /* the banner is a convenience */ });
   }
-  if (S.billing && S.billing.state === 'expired' && S.user.role === 'owner' && !S.subShown && location.hash !== '#/subscribe') { S.subShown = true; return goReplace('#/subscribe'); }
+  if (S.billing && S.billing.state === 'expired' && S.user.role === 'owner' && location.hash !== '#/subscribe') {
+    // A brand-new business stays on the Plan page until it subscribes; an older business is sent there once and can still view its data.
+    const fresh = S.billing.noTrial && !S.billing.existing;
+    if (fresh && !/^#\/(help)/.test(location.hash)) return goReplace('#/subscribe');
+    if (!S.subShown) { S.subShown = true; return goReplace('#/subscribe'); }
+  }
   if (S.lastHash !== location.hash) S.setupAt = 0; // a new screen: re-check the set-up steps
   if (S.user.role === 'owner' && !S.setupDone && (!S.setupAt || Date.now() - S.setupAt > 60000)) { // set-up banner: refresh in the background so screens do not wait for it
     S.setupAt = Date.now();
