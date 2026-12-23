@@ -57,6 +57,12 @@ function parseDate(text) {
   // 2026-11-24 22:03
   m = /(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(text);
   if (m) return mk(+m[1], +m[2], +m[3], m[4], m[5]);
+  // 2026/11/24 or 2026.11.24   (year first)
+  m = new RegExp('(?<!\\d)(\\d{4})[\\/.](\\d{1,2})[\\/.](\\d{1,2})(?!\\d)' + TIME24, 'i').exec(text);
+  if (m) return mk(+m[1], +m[2], +m[3], m[4], m[5]);
+  // 24/11/26 or 24-11-26   (two-digit year, day first)
+  m = new RegExp('(?<![\\d/.-])(\\d{1,2})[\\/\\-.](\\d{1,2})[\\/\\-.](\\d{2})(?![\\d/.-])' + TIME24, 'i').exec(text);
+  if (m) return mk(2000 + +m[3], +m[2], +m[1], m[4], m[5]);
   return null;
 }
 
@@ -143,8 +149,11 @@ function parseUpi(raw) {
     if (om) out.orderHint = om[1].toUpperCase();
   }
 
-  const d = parseDate(flat);
+  // OCR sometimes garbles the day ("001 Dec 2026"): do not trust a date whose day is not a clean 1 or 2 digits
+  const garbled = new RegExp('(?<![\\d:])\\d{3,}[\\s\\-\\/]+' + MON + '[a-z]*[\\s\\-\\/,\\x27\u2018\u2019]+\\d{2,4}', 'i').test(flat);
+  const d = garbled ? null : parseDate(flat);
   if (d) { out.date = d.date; out.time = d.time; }
+  if (garbled) out.dateUnsure = true;
 
   // Transaction / reference id (needs a digit so words such as "Completed" are not taken)
   const idRes = [
@@ -227,6 +236,8 @@ function parseUpi(raw) {
   if (/\b(neft|imps|rtgs)\b/i.test(flat) && !/\bupi\b/i.test(flat)) out.mode = 'transfer';
 
   let score = 0;
+  // PhonePe transaction IDs start with the date and time (T + yy mm dd hh mm): use them when the screen date is missing, garbled or disagrees
+  { const t = /^T(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\d{6,}$/.exec(out.txnId || ''); if (t) { const r = mk(2000 + +t[1], +t[2], +t[3], t[4], t[5]); if (r && (!out.date || out.dateUnsure || out.date !== r.date)) { out.dateFromId = out.date && out.date !== r.date ? out.date : null; out.date = r.date; if (!out.time) out.time = r.time; out.dateUnsure = false; } } }
   if (out.amount) score += 2;
   if (out.date) score += 1;
   if (out.txnId) score += 1;
