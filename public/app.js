@@ -99,7 +99,7 @@ function shell(active, inner) {
   items.push(['#/invoices', 'Invoices', 'Every invoice, to view or download as a PDF.']);
   if (mgr) items.push(['#/audit', 'Audit log']);
   if (mgr) items.push(['#/reports', 'Reports'], ['#/team', 'Team']);
-  if (u.role === 'owner') items.push(['#/settings', 'Settings']);
+  if (u.role === 'owner') items.push(['#/settings', 'Settings'], ['#/subscribe', 'Plan']);
   items.push(['#/help', 'Help', 'Step-by-step guide: what to enter in each field.']);
   if (u.builder) items.push(['#/builder', 'Builder', 'Every business\'s feedback and usage numbers, in one place. Only you see this.']);
   if (mgr) items.push(['#/feedback', 'Feedback / Escalate', 'Give feedback, or escalate an issue with a screenshot. AI reviews it first.']);
