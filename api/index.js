@@ -428,7 +428,7 @@ async function buildRecon(rows, debRows, acct, from, to, used) {
   const dUsed = new Set();
   for (const q of outs) {
     const x = M(mo(q.date)); x.paid = r2(x.paid + q.amount); x.paidCount++;
-    const k = debRows.findIndex((r, i) => !dUsed.has(i) && Math.abs(r.amount - q.amount) < 0.005 && Math.abs(day(r.date) - day(q.date)) <= 1 && (!q.txnId || (r.ref + ' ' + r.desc).toLowerCase().includes(String(q.txnId).toLowerCase())));
+    const k = debRows.findIndex((r, i) => !dUsed.has(i) && Math.abs(r.amount - q.amount) < 0.005 && Math.abs(day(r.date) - day(q.date)) <= 1 && ([q.txnId, q.refNo].filter(Boolean).length === 0 || [q.txnId, q.refNo].some(x => x && (r.ref + ' ' + r.desc).toLowerCase().includes(String(x).toLowerCase()))));
     if (k >= 0) { dUsed.add(k); x.paidMatched = r2(x.paidMatched + q.amount); }
   }
   debRows.forEach((r, i) => { const x = M(mo(r.date)); x.bankDebits = r2(x.bankDebits + r.amount); x.bankDebitCount++; if (dUsed.has(i)) x.matchedDebits = r2(x.matchedDebits + r.amount); });
@@ -999,7 +999,7 @@ async function route(req, res) {
     if (!b && m === 'GET') {
       const mgrView = RANK[me.role] >= RANK.manager;
       const rows = (await db.all('requests')).filter(r => r.kind === 'payout' && (mgrView || r.byId === me.id)).sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')) || String(y.created || '').localeCompare(String(x.created || '')));
-      return send(res, 200, { payouts: rows.map(r => ({ id: r.id, payee: r.payee, amount: r.amount, date: r.date, mode: r.mode, note: r.note || '', department: r.department || '', txnId: r.txnId || '', imageId: r.imageId || '', by: r.by })), total: r2(rows.reduce((s, r) => s + (+r.amount || 0), 0)) });
+      return send(res, 200, { payouts: rows.map(r => ({ id: r.id, payee: r.payee, amount: r.amount, date: r.date, mode: r.mode, note: r.note || '', department: r.department || '', txnId: r.txnId || '', refNo: r.refNo || '', imageId: r.imageId || '', by: r.by })), total: r2(rows.reduce((s, r) => s + (+r.amount || 0), 0)) });
     }
     if (b && m === 'PATCH') {
       const r0 = await db.get('requests', b);
@@ -1013,8 +1013,9 @@ async function route(req, res) {
       if (body.note !== undefined) patch.note = String(body.note).slice(0, 300);
       if (body.department !== undefined) patch.department = String(body.department).trim().slice(0, 60);
       if (body.txnId !== undefined) patch.txnId = String(body.txnId).trim().slice(0, 60);
+      if (body.refNo !== undefined) patch.refNo = String(body.refNo).trim().slice(0, 60);
       if (body.imageId) { if (!(await db.get('images', String(body.imageId)))) throw new HttpErr(400, 'Screenshot not found, please attach it again'); patch.imageId = String(body.imageId); }
-      if ((patch.mode || r0.mode) !== 'cash' && !String(patch.txnId !== undefined ? patch.txnId : r0.txnId || '').trim()) throw new HttpErr(400, 'Enter the transaction or reference number. Choose Cash if there is none.');
+      if ((patch.mode || r0.mode) !== 'cash' && !String(patch.txnId !== undefined ? patch.txnId : r0.txnId || '').trim() && !String(patch.refNo !== undefined ? patch.refNo : r0.refNo || '').trim()) throw new HttpErr(400, 'Enter the transaction number or the reference number (one is enough). Choose Cash if there is none.');
       await db.update('requests', b, { ...patch, editedBy: me.name, editedAt: new Date().toISOString() });
       await audit(me, 'payout_updated', 'payout', b, `${r0.payee} ${r0.amount} -> ${patch.payee || r0.payee} ${patch.amount != null ? patch.amount : r0.amount}`);
       return send(res, 200, { ok: true });
@@ -1025,10 +1026,10 @@ async function route(req, res) {
       if (!(amount > 0)) throw new HttpErr(400, 'Enter the amount paid');
       const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? body.date : new Date().toISOString().slice(0, 10);
       const mode = ['cash', 'upi', 'bank', 'card', 'cheque', 'other'].includes(body.mode) ? body.mode : 'other';
-      if (mode !== 'cash' && !String(body.txnId || '').trim()) throw new HttpErr(400, 'Enter the transaction or reference number. Add the screenshot that shows it, or type it in. Choose Cash if there is none.');
+      if (mode !== 'cash' && !String(body.txnId || '').trim() && !String(body.refNo || '').trim()) throw new HttpErr(400, 'Enter the transaction number or the reference number (one is enough). Add the screenshot that shows it, or type it in. Choose Cash if there is none.');
       const imageId = String(body.imageId || '');
       if (imageId && !(await db.get('images', imageId))) throw new HttpErr(400, 'Screenshot not found, please attach it again');
-      const r = await db.insert('requests', { kind: 'payout', status: 'recorded', payee, amount, date, mode, note: String(body.note || '').slice(0, 300), department: String(body.department || '').trim().slice(0, 60), txnId: String(body.txnId || '').trim().slice(0, 60), imageId, by: me.name, byId: me.id });
+      const r = await db.insert('requests', { kind: 'payout', status: 'recorded', payee, amount, date, mode, note: String(body.note || '').slice(0, 300), department: String(body.department || '').trim().slice(0, 60), txnId: String(body.txnId || '').trim().slice(0, 60), refNo: String(body.refNo || '').trim().slice(0, 60), imageId, by: me.name, byId: me.id });
       await audit(me, 'payout_added', 'payout', r.id, `${payee} ${amount} ${mode}`);
       return send(res, 200, { ok: true, id: r.id });
     }
