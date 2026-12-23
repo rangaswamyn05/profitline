@@ -155,6 +155,33 @@ async function ensureDemoOrg() {
 const TRIAL_DAYS = 3; // only for businesses created before the free trial was removed; new sign-ups get none (noTrial)
 const FREE_DAYS = 0; // free buffer added to a first subscription (not a trial: payment comes first)
 const PLANS = { basic: { name: 'Basic', month: 2000, year: 10000 }, api: { name: 'With API integration', month: 2000, year: 12000 } };
+// Razorpay (recurring): a Subscription charges the customer every month until they cancel.
+async function rzp(method, path, body) {
+  const kid = process.env.RAZORPAY_KEY_ID || '', ksec = process.env.RAZORPAY_KEY_SECRET || '';
+  const r = await fetch('https://api.razorpay.com/v1' + path, { method, headers: { 'content-type': 'application/json', authorization: 'Basic ' + Buffer.from(kid + ':' + ksec).toString('base64') }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new HttpErr(502, 'Razorpay: ' + ((j.error && j.error.description) || r.status));
+  return j;
+}
+async function rzpPlanId(plan) {
+  const P = PLANS[plan], amount = P.month * 100, name = P.name + ' monthly';
+  const list = await rzp('GET', '/plans?count=100');
+  const hit = (list.items || []).find(x => x.period === 'monthly' && x.interval === 1 && x.item && x.item.amount === amount && x.item.name === name && x.item.currency === 'INR');
+  return hit ? hit.id : (await rzp('POST', '/plans', { period: 'monthly', interval: 1, item: { name, amount, currency: 'INR' } })).id;
+}
+// Razorpay is the source of truth for a subscription: ask it, and move "valid until" forward when it has charged again.
+async function syncSub(s) {
+  const sub = s && s.subscription;
+  if (!sub || !sub.subscriptionId || !(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET)) return sub;
+  try {
+    const j = await rzp('GET', '/subscriptions/' + encodeURIComponent(sub.subscriptionId));
+    const next = { ...sub, lastSync: new Date().toISOString() };
+    if (['active', 'authenticated'].includes(j.status) && j.current_end && j.current_end * 1000 > +new Date(sub.until || 0)) next.until = new Date(j.current_end * 1000).toISOString();
+    if (['halted', 'cancelled', 'completed', 'expired'].includes(j.status)) next.autoRenew = false;
+    await db.update('settings', 'main', { subscription: next });
+    return next;
+  } catch (e) { return sub; }
+}
 
 // ---------- monthly backup: one ZIP with orders, payments, every invoice as a PDF, and the full data
 const CRC_T = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -206,8 +233,9 @@ async function billingOf(u) {
   let start = s && s.trialStart;
   if (!start) { start = new Date().toISOString(); if (s) await db.update('settings', 'main', { trialStart: start }); else await db.insert('settings', { id: 'main', trialStart: start }); }
   const request = (s && s.subRequest) || null;
-  const sub = s && s.subscription;
-  if (sub && sub.active && (!sub.until || +new Date(sub.until) > Date.now())) return { state: 'subscribed', plan: sub.plan || '', term: sub.term || '', until: sub.until || '', request };
+  let sub = s && s.subscription;
+  if (sub && sub.subscriptionId && (!sub.lastSync || Date.now() - +new Date(sub.lastSync) > 600000) && (!sub.until || +new Date(sub.until) < Date.now() + 2 * 864e5)) sub = await syncSub(s);
+  if (sub && sub.active && (!sub.until || +new Date(sub.until) > Date.now())) return { state: 'subscribed', plan: sub.plan || '', term: sub.term || '', until: sub.until || '', autoRenew: !!sub.autoRenew, request };
   if (sub && sub.active && sub.until) return { state: 'expired', daysLeft: 0, renewal: true, plan: sub.plan || '', term: sub.term || '', until: sub.until, request };
   const end = new Date(+new Date(start) + TRIAL_DAYS * 864e5), left = Math.ceil((end - Date.now()) / 864e5);
   return { state: left > 0 ? 'trial' : 'expired', daysLeft: Math.max(0, left), trialEnds: end.toISOString(), request };
@@ -833,6 +861,13 @@ async function route(req, res) {
     if (!plan || !term) throw new HttpErr(400, 'Choose a plan. Plans are billed monthly');
     const bl = await billingOf(me);
     if (bl.state === 'exempt' && !bl.optional) throw new HttpErr(400, 'This business does not need a plan');
+    if (body.recurring !== false) {
+      try {
+        const j = await rzp('POST', '/subscriptions', { plan_id: await rzpPlanId(plan), total_count: 120, quantity: 1, customer_notify: 1, notes: { org: String(me.orgId), plan, term } });
+        await db.update('settings', 'main', { pendingSub: { id: j.id, plan, term, amount: PLANS[plan][term] * 100, at: new Date().toISOString() } });
+        return send(res, 200, { keyId: kid, subscriptionId: j.id, name: 'Profit Line', description: PLANS[plan].name + ', monthly. Renews every month until you cancel.', prefill: { name: me.name } });
+      } catch (e) { console.error('subscription start failed, using a one-time payment', e && e.message); }
+    }
     const amount = PLANS[plan][term] * 100;
     const r = await fetch('https://api.razorpay.com/v1/orders', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Basic ' + Buffer.from(kid + ':' + ksec).toString('base64') }, body: JSON.stringify({ amount, currency: 'INR', receipt: ('pl_' + me.orgId + '_' + Date.now()).slice(0, 40), notes: { org: String(me.orgId), plan, term } }) });
     const j = await r.json().catch(() => ({}));
@@ -845,6 +880,17 @@ async function route(req, res) {
     const ksec = process.env.RAZORPAY_KEY_SECRET || '';
     if (!ksec) throw new HttpErr(400, 'Online payment is not switched on yet');
     const body = await readBody(req), s = (await db.get('settings', 'main')) || {}, po = s.pendingOrder;
+    if (body.razorpay_subscription_id) {
+      const ps = s.pendingSub;
+      if (!ps || ps.id !== String(body.razorpay_subscription_id)) throw new HttpErr(400, 'This payment does not match your open subscription');
+      const good = crypto.createHmac('sha256', ksec).update(String(body.razorpay_payment_id || '') + '|' + ps.id).digest('hex');
+      const given = Buffer.from(String(body.razorpay_signature || '')), want = Buffer.from(good);
+      if (!(given.length === want.length && crypto.timingSafeEqual(given, want))) throw new HttpErr(400, 'The payment could not be confirmed');
+      const now = Date.now(), cur = s.subscription && s.subscription.active && s.subscription.until && new Date(s.subscription.until) > now ? +new Date(s.subscription.until) : now;
+      await db.update('settings', 'main', { subscription: { active: true, plan: ps.plan, term: 'month', since: new Date(now).toISOString(), until: new Date(cur + 31 * 864e5).toISOString(), paymentId: String(body.razorpay_payment_id), via: 'razorpay', subscriptionId: ps.id, autoRenew: true }, pendingSub: null, pendingOrder: null });
+      await audit(me, 'subscribed_online', 'billing', 'main', PLANS[ps.plan].name + ', monthly, Rs ' + ps.amount / 100 + ', payment ' + body.razorpay_payment_id + ', renews every month');
+      return send(res, 200, { ok: true, billing: await billingOf(me) });
+    }
     if (!po || !body.razorpay_order_id || po.id !== String(body.razorpay_order_id)) throw new HttpErr(400, 'This payment does not match your open order');
     const good = crypto.createHmac('sha256', ksec).update(po.id + '|' + String(body.razorpay_payment_id || '')).digest('hex');
     const given = Buffer.from(String(body.razorpay_signature || '')), want = Buffer.from(good);
@@ -854,6 +900,23 @@ async function route(req, res) {
     await db.update('settings', 'main', { subscription: { active: true, plan: po.plan, term: po.term, since: new Date(now).toISOString(), until: new Date(base + days * 864e5).toISOString(), paymentId: String(body.razorpay_payment_id), via: 'razorpay' }, pendingOrder: null });
     await audit(me, 'subscribed_online', 'billing', 'main', PLANS[po.plan].name + ', ' + po.term + 'ly, Rs ' + po.amount / 100 + ', payment ' + body.razorpay_payment_id);
     return send(res, 200, { ok: true, billing: await billingOf(me) });
+  }
+  if (a === 'billing' && b === 'cancel' && m === 'POST') {
+    const me = await authed(req, url, 'owner');
+    const s = (await db.get('settings', 'main')) || {}, sub = s.subscription;
+    if (!sub || !sub.subscriptionId) throw new HttpErr(400, 'This plan was paid once and does not renew by itself');
+    await rzp('POST', '/subscriptions/' + encodeURIComponent(sub.subscriptionId) + '/cancel', { cancel_at_cycle_end: 1 });
+    await db.update('settings', 'main', { subscription: { ...sub, autoRenew: false } });
+    await audit(me, 'subscription_renewal_stopped', 'billing', 'main', 'Auto-renew stopped. The plan stays on until ' + String(sub.until || '').slice(0, 10));
+    return send(res, 200, { ok: true, billing: await billingOf(me) });
+  }
+  // Razorpay calls this after each monthly charge. The body is never trusted: we ask Razorpay for the subscription's real state.
+  if (a === 'billing' && b === 'webhook' && m === 'POST') {
+    try {
+      const body = await readBody(req), e = (body.payload && body.payload.subscription && body.payload.subscription.entity) || {}, org = e.notes && e.notes.org;
+      if (org && e.id) { db.setOrg(String(org)); const s = await db.get('settings', 'main'); if (s && s.subscription && s.subscription.subscriptionId === e.id) await syncSub(s); }
+    } catch (e) { /* always answer 200 so Razorpay does not retry for ever */ }
+    return send(res, 200, { ok: true });
   }
   if (a === 'billing' && b === 'subscribe' && m === 'POST') {
     const me = await authed(req, url, 'owner');
