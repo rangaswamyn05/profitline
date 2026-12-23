@@ -499,8 +499,16 @@ function sysRow(x) {
 async function viewSettings() {
   const { settings: s } = await api('GET', 'settings'); API_CAT = s.connectors.apiCatalog || [];
   const a = s.connectors.api, b = s.business, lm = s.limits;
+  let planCard = ''; try {
+    const bd = await api('GET', 'billing'), bl = bd.billing, fd = t => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
+    if (bl && bl.state !== 'exempt' || (bl && bl.optional)) {
+      const txt = bl.state === 'subscribed' ? '<b style="color:#067647">Subscribed</b>' + (bl.until ? ' · paid until ' + fd(bl.until) : '') + (bl.autoRenew ? ' · renews every month until you cancel' : '') : bl.state === 'exempt' ? 'No plan needed. You can subscribe if you want to.' : '<b style="color:#B42318">Not subscribed</b>. Subscribe to keep adding and changing things.';
+      planCard = `<div class="card" style="margin:12px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h2 style="margin:0 0 2px">Plan and billing</h2><div class="muted">${txt}</div></div><a class="btn p" href="#/subscribe">${bl.state === 'subscribed' ? 'Manage plan' : 'Subscribe'}</a></div>`;
+    }
+  } catch (e) { /* the page works without it */ }
   const sel = (id, list, cur, blank) => `<select id="${id}" class="in">${blank ? '<option value="">Choose…</option>' : ''}${list.map(x => { const v = Array.isArray(x) ? x[0] : x, t = Array.isArray(x) ? x[1] : x; return `<option value="${esc(v)}" ${v === cur || (cur && String(cur).length >= 8 && String(v).startsWith(cur)) ? 'selected' : ''}>${esc(t || 'Choose…')}</option>`; }).join('')}</select>`;
   return { active: '#/settings', html: `<div class="head"><div><h1>Settings</h1><div class="muted">Set up your business once. Change anything later.</div></div><a class="btn" href="#/help/setup">Help: what to enter in each field</a></div>
+  ${planCard}
   <form id="sf2" class="grid2"><div class="card a">
   <h2 style="margin-bottom:4px">Your business</h2><div class="muted" style="font-size:13px;margin-bottom:10px"><span style="color:#C62828">*</span> means required before you can start. Everything else is optional.</div>
   <div class="two field"><div><label for="bz">Business name<span style="color:#C62828" title="Required"> *</span></label><input id="bz" class="in" value="${esc(b.name || s.businessName)}"></div><div><label for="bk">Kind of business</label>${sel('bk', KINDS, b.kind, 1)}</div></div>
