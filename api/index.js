@@ -253,7 +253,8 @@ async function authed(req, url, min) {
   if (req.method && req.method !== 'GET' && req.method !== 'HEAD' && !(url && /\/billing\b/.test(url.pathname))) {
     if (await backupDue(u)) throw new HttpErr(428, u.role === 'owner' ? 'Your monthly download is due. Download the report and the invoices to carry on.' : 'The monthly download is due. Ask the owner to download the report and invoices, then you can carry on.');
     const bl = await billingOf(u);
-    if (bl.state === 'expired') throw new HttpErr(402, bl.noTrial ? (bl.existing ? 'Subscribe to continue using your app. Everything you entered is safe and can still be viewed.' : 'Subscribe to a monthly plan to set up your business and start adding things. Everything is read-only until then.') : 'Your 3-day free trial has ended. Subscribe to keep adding and changing things. Everything you entered is safe and can still be viewed.');
+    const setupSave = bl.noTrial && !bl.existing && req.method === 'PUT' && url && /\/settings\/?$/.test(url.pathname);
+    if (bl.state === 'expired' && !setupSave) throw new HttpErr(402, bl.noTrial ? (bl.existing ? 'Subscribe to continue using your app. Everything you entered is safe and can still be viewed.' : 'Subscribe to a monthly plan to start adding things. You can still save your business details.') : 'Your 3-day free trial has ended. Subscribe to keep adding and changing things. Everything you entered is safe and can still be viewed.');
   }
   // A demo user who stays signed in (no new login) still gets the December sample data, once per server instance.
   if (u.orgId === DEMO_ORG && !global.__demoDecDone) { global.__demoDecDone = true; try { await demoDecember(); await demoDue(); await demoInvoices(); } catch (e) { global.__demoDecDone = false; } }
