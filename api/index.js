@@ -984,6 +984,7 @@ async function route(req, res) {
       if (body.department !== undefined) patch.department = String(body.department).trim().slice(0, 60);
       if (body.txnId !== undefined) patch.txnId = String(body.txnId).trim().slice(0, 60);
       if (body.imageId) { if (!(await db.get('images', String(body.imageId)))) throw new HttpErr(400, 'Screenshot not found, please attach it again'); patch.imageId = String(body.imageId); }
+      if ((patch.mode || r0.mode) !== 'cash' && !String(patch.txnId !== undefined ? patch.txnId : r0.txnId || '').trim()) throw new HttpErr(400, 'Enter the transaction or reference number. Choose Cash if there is none.');
       await db.update('requests', b, { ...patch, editedBy: me.name, editedAt: new Date().toISOString() });
       await audit(me, 'payout_updated', 'payout', b, `${r0.payee} ${r0.amount} -> ${patch.payee || r0.payee} ${patch.amount != null ? patch.amount : r0.amount}`);
       return send(res, 200, { ok: true });
@@ -994,6 +995,7 @@ async function route(req, res) {
       if (!(amount > 0)) throw new HttpErr(400, 'Enter the amount paid');
       const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? body.date : new Date().toISOString().slice(0, 10);
       const mode = ['cash', 'upi', 'bank', 'card', 'cheque', 'other'].includes(body.mode) ? body.mode : 'other';
+      if (mode !== 'cash' && !String(body.txnId || '').trim()) throw new HttpErr(400, 'Enter the transaction or reference number. Add the screenshot that shows it, or type it in. Choose Cash if there is none.');
       const imageId = String(body.imageId || '');
       if (imageId && !(await db.get('images', imageId))) throw new HttpErr(400, 'Screenshot not found, please attach it again');
       const r = await db.insert('requests', { kind: 'payout', status: 'recorded', payee, amount, date, mode, note: String(body.note || '').slice(0, 300), department: String(body.department || '').trim().slice(0, 60), txnId: String(body.txnId || '').trim().slice(0, 60), imageId, by: me.name, byId: me.id });
