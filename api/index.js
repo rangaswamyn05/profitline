@@ -538,6 +538,22 @@ async function autoClose(me, code) {
     if (o.createdById) await notify('user:' + o.createdById, `${o.code} is fully paid and validated. The order is closed.`, o.code);
   } catch (e) { /* closing is a convenience, never block a payment */ }
 }
+// When an order total goes up, payments that were flagged only for exceeding the old total go back to waiting for the bank check.
+async function relaxOverpayFlags(me, code, total) {
+  try {
+    if (!(total > 0)) return;
+    const pays = (await db.all('payments')).filter(x => x.orderCode === code && x.status !== 'rejected').sort((a, b) => String(a.created || a.date || '').localeCompare(String(b.created || b.date || '')));
+    let run = 0;
+    for (const p of pays) {
+      run = r2(run + p.amount);
+      if (p.status === 'flagged' && p.reason === 'overpayment' && run <= total + 0.005) {
+        const back = p.mode === 'cash' ? (p.approval === 'pending_owner' ? 'cash_pending' : 'cash_confirmed') : 'client_reported';
+        await db.update('payments', p.id, { status: back, reason: '' });
+        await audit(me, 'flag_released', 'payment', String(p.id), 'Order total changed to ' + total + ', so the payment is no longer more than the total');
+      }
+    }
+  } catch (e) { /* never block an order edit */ }
+}
 async function applyAdjust(me, o, r, settings) {
   const at = new Date().toISOString();
   let n;
@@ -551,6 +567,7 @@ async function applyAdjust(me, o, r, settings) {
   } else {
     n = await db.update('orders', o.id, { total: r.newTotal, modifications: [...(o.modifications || []), { field: 'total', from: o.total, to: r.newTotal, by: me.name, at, comment: r.comment }] });
     await audit(me, 'adjust_total', 'order', o.code, `${o.total} -> ${r.newTotal}. ${r.comment}`);
+    await relaxOverpayFlags(me, o.code, r.newTotal);
   }
   if (r.byId && r.byId !== me.id) await notify('user:' + r.byId, `Your change to ${o.code} was approved.`, o.code);
   return n;
@@ -1119,6 +1136,7 @@ async function route(req, res) {
       if (!ch.length) return send(res, 200, { ok: true, changed: false });
       await db.update('orders', o.id, { ...patch, editLog: [...(o.editLog || []), { by: me.name, at: new Date().toISOString(), changes: ch.join('; ') }].slice(-20) });
       await audit(me, 'order_edited', 'order', o.code, ch.join('; '));
+      if (patch.total) await relaxOverpayFlags(me, o.code, patch.total);
       if (o.status === 'pending') await notify('role:manager', `${me.name} corrected order ${o.code} (${ch.join('; ').slice(0, 120)}). It is still waiting for approval.`, o.code);
       return send(res, 200, { ok: true, changed: true });
     }
@@ -1194,6 +1212,7 @@ async function route(req, res) {
       if (body.units !== undefined) patch.units = unitsOf(body.units);
       const n = await db.update('orders', o.id, patch);
       await audit(me, 'order_resubmitted', 'order', o.code, '');
+      if (patch.total) await relaxOverpayFlags(me, o.code, patch.total);
       await notify('role:manager', `Order ${o.code} was corrected and sent again for approval.`, o.code);
       return send(res, 200, { order: { code: n.code, status: n.status } });
     }
@@ -1206,6 +1225,7 @@ async function route(req, res) {
       if (body.total !== undefined) { const t = r2(body.total); if (!(t > 0)) throw new HttpErr(400, 'Enter a valid total'); if (t !== o.total) patch.total = t; }
       const n = await db.update('orders', o.id, patch);
       await audit(me, 'order_updated', 'order', o.code, Object.entries(patch).map(([k, v]) => `${k}: ${o[k]} -> ${v}`).join('; '));
+      if (patch.total) await relaxOverpayFlags(me, o.code, patch.total);
       return send(res, 200, { order: orderView(n, pays) });
     }
     if (c === 'close' && m === 'POST') {
@@ -1234,6 +1254,7 @@ async function route(req, res) {
       const n = await db.update('orders', o.id, patch);
       await audit(me, mods.length ? 'order_modified_approved' : 'order_approved', 'order', o.code, mods.map(x => `${x.field}: ${x.from} -> ${x.to}`).join('; ') || `total ${n.total}`);
       if (o.createdById) await notify('user:' + o.createdById, mods.length ? `${o.code} was modified: ${mods.map(x => `${x.field} from ${x.from} to ${x.to}`).join(', ')}. It is approved now.` : `${o.code} was approved.`, o.code);
+      if (patch.total) await relaxOverpayFlags(me, o.code, patch.total);
       await afterApprove(me, n, settings);
       return send(res, 200, { order: orderView(n, pays) });
     }
