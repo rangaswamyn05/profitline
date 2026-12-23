@@ -307,6 +307,23 @@ function findHeader(rows) {
   const head = prev && prev.filter(x => x.trim()).length >= 2 ? prev.map(x => x.trim()) : Array.from({ length: w }, () => '');
   return { hi: first - 1, head, data: rows.slice(first) };
 }
+const r2c = n => Math.round(n * 100) / 100;
+const fmonth = k => { const [y, m] = String(k).split('-'); return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m - 1] + ' ' + y; };
+function reconHtml(rc) {
+  if (!rc || !rc.months || !rc.months.length) return '';
+  const side = (ok, rec, bank, recN, hasData, lbl, bankWord) => { if (!hasData) return '<span class="muted">No ' + lbl + ' in this file</span>'; const d = r2c(bank - rec); if (Math.abs(d) < 0.005 && ok) return '<b style="color:var(--good)">100% match</b>'; if (Math.abs(d) < 0.005) return '<b style="color:var(--bad,#B42318)">Totals agree, but some lines do not match one by one</b>'; return '<b style="color:var(--bad,#B42318)">' + inr(Math.abs(d)) + (d > 0 ? ' extra in the statement' : ' in the app, not in the statement') + '</b>'; };
+  const rows = rc.months.map(m => `<div class="tr" style="min-width:720px"><div class="c1"><b>${esc(fmonth(m.month))}</b></div>
+    <div class="c r"><div class="muted" style="font-size:12px">Receipts in the app</div>${inr(m.recorded)}</div>
+    <div class="c r"><div class="muted" style="font-size:12px">Bank credits</div>${inr(m.bankCredits)}</div>
+    <div class="c r"><div class="muted" style="font-size:12px">Matched</div>${inr(m.matchedBank)}</div>
+    <div class="c r">${side(m.creditsMatch, m.recorded, m.bankCredits, m.recordedCount, true, 'credits')}</div></div>
+    <div class="tr" style="min-width:720px"><div class="c1 muted">Payments</div>
+    <div class="c r"><div class="muted" style="font-size:12px">Payments in the app</div>${inr(m.paid)}</div>
+    <div class="c r"><div class="muted" style="font-size:12px">Bank debits</div>${rc.hasDebits ? inr(m.bankDebits) : '-'}</div>
+    <div class="c r"><div class="muted" style="font-size:12px">Matched</div>${rc.hasDebits ? inr(m.matchedDebits) : '-'}</div>
+    <div class="c r">${side(m.debitsMatch, m.paid, m.bankDebits, m.paidCount, rc.hasDebits, 'debits')}</div></div>`).join('');
+  return `<h2 style="margin-bottom:6px">Does the bank agree with the app?</h2><div class="muted" style="margin-bottom:8px">${rc.account ? esc(rc.account) + '. ' : ''}Receipts and payments entered in the app, against what the statement shows, month by month. Cash and card entries are left out because they do not appear as matching bank lines.</div><div class="tbl">${rows}</div>`;
+}
 async function viewStatement() {
   S.st = S.st || null; let accts = []; try { accts = ((await api('GET', 'settings')).settings.accounts) || []; } catch (e) {}
   return { active: '#/statement', html: `<div class="head"><div><h1>Bank statement check</h1><div class="muted">Drop a statement (CSV). Each online payment is matched by transaction ID and marked validated. Anything not found stays pending, never marked wrong.</div></div></div>
@@ -358,6 +375,17 @@ async function viewStatement() {
         }
         return out;
       }
+      function debitRows() {
+        const c = S.st.cols, out = [];
+        for (const r of S.st.data) {
+          const date = stDate(r[c.date]); if (!date) continue;
+          let amt = 0;
+          if (c.debit >= 0 && c.debit !== c.credit) amt = Math.abs(stNum(String(r[c.debit] || '')));
+          else if (c.credit >= 0) { const cell = String(r[c.credit] || ''); if (/\(?\bdr\b\)?\.?\s*$/i.test(cell.trim()) || (c.type >= 0 && /^\s*(dr|d|debit)\b/i.test(r[c.type] || ''))) amt = Math.abs(stNum(cell)); }
+          if (amt > 0) out.push({ date, amount: amt, ref: c.ref >= 0 ? (r[c.ref] || '').trim() : '', desc: c.desc >= 0 ? (r[c.desc] || '').trim() : '' });
+        }
+        return out;
+      }
       function prev() {
         if (S.st.cols.date < 0 || S.st.cols.credit < 0) return;
         const cr = credits(); const box = document.getElementById('stprev');
@@ -368,7 +396,7 @@ async function viewStatement() {
           ev.target.disabled = true; ev.target.textContent = 'Checking…';
           try {
             const saEl = document.getElementById('sa'); let r;
-            try { r = await api('POST', 'statement', { rows: cr, accountId: saEl ? saEl.value : '', headText: S.stHead || '', confirmed: !!S.stOk }); }
+            try { r = await api('POST', 'statement', { rows: cr, debits: debitRows(), accountId: saEl ? saEl.value : '', headText: S.stHead || '', confirmed: !!S.stOk }); }
             catch (ex) {
               ev.target.disabled = false; ev.target.textContent = 'Check payments against this statement';
               const box = document.getElementById('stres');
@@ -376,7 +404,7 @@ async function viewStatement() {
               else box.innerHTML = `<div class="note bad" style="margin-top:14px">${esc(ex.message)}</div>`;
               return;
             }
-            document.getElementById('stres').innerHTML = `<div style="margin-top:18px"><h2>Result</h2><div class="row" style="margin:10px 0"><div class="card kpi"><div class="l">Validated</div><div class="v" style="color:var(--good)">${r.matched.length}</div><div class="muted">matched to a bank credit</div></div><div class="card kpi"><div class="l">Still pending</div><div class="v">${r.flagged.length}</div><div class="muted">unable to validate with this statement. Upload another statement or review manually.</div></div><div class="card kpi"><div class="l">Credits with no payment record</div><div class="v">${r.unmatchedCredits.length}</div><div class="muted">money in the bank nobody logged</div></div></div>
+            document.getElementById('stres').innerHTML = `<div style="margin-top:18px">${reconHtml(r.recon)}<h2>Result</h2><div class="row" style="margin:10px 0"><div class="card kpi"><div class="l">Validated</div><div class="v" style="color:var(--good)">${r.matched.length}</div><div class="muted">matched to a bank credit</div></div><div class="card kpi"><div class="l">Still pending</div><div class="v">${r.flagged.length}</div><div class="muted">unable to validate with this statement. Upload another statement or review manually.</div></div><div class="card kpi"><div class="l">Credits with no payment record</div><div class="v">${r.unmatchedCredits.length}</div><div class="muted">money in the bank nobody logged</div></div></div>
             ${r.flagged.length ? `<h2 style="margin:12px 0 6px">Unable to validate, and why</h2><div class="tbl">${r.flagged.map(f => `<div class="tr" style="min-width:520px"><div class="c1"><b>${esc(f.orderCode)}</b></div><div class="c r">${inr(f.amount)}</div><div class="c" style="flex:3">${esc(f.reason || '')}</div></div>`).join('')}</div>` : ''}
             ${r.unmatchedCredits.length ? `<h2 style="margin:12px 0 6px">Bank credits with no payment record</h2><div class="tbl"><div class="tr h" style="min-width:560px"><div class="c">Date</div><div class="c r">Amount</div><div class="c1">Narration</div></div>${r.unmatchedCredits.map(x => `<div class="tr" style="min-width:560px"><div class="c">${esc(fdate(x.date))}</div><div class="c r"><b>${inr(x.amount)}</b></div><div class="c1 muted">${esc(x.desc || x.ref)}</div></div>`).join('')}</div>` : ''}
             ${r.untouched ? `<p class="muted">${r.untouched} payment(s) fall outside this statement's dates and were left unchanged.</p>` : ''}<p><a href="#/review" style="color:var(--acc);font-weight:600">Go to Review</a></p>${rateBox()}</div>`; wireRate('After checking a bank statement (' + r.matched.length + ' validated).');
