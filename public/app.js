@@ -312,7 +312,7 @@ const fmonth = k => { const [y, m] = String(k).split('-'); return ['Jan','Feb','
 function reconHtml(rc) {
   if (!rc || !rc.months || !rc.months.length) return '';
   const side = (ok, rec, bank, recN, hasData, lbl, bankWord) => { if (!hasData) return '<span class="muted">No ' + lbl + ' in this file</span>'; const d = r2c(bank - rec); if (Math.abs(d) < 0.005 && ok) return '<b style="color:var(--good)">100% match</b>'; if (Math.abs(d) < 0.005) return '<b style="color:var(--bad,#B42318)">Totals agree, but some lines do not match one by one</b>'; return '<b style="color:var(--bad,#B42318)">' + inr(Math.abs(d)) + (d > 0 ? ' extra in the statement' : ' in the app, not in the statement') + '</b>'; };
-  const rows = rc.months.map(m => `<div class="tr" style="min-width:720px"><div class="c1"><b>${esc(fmonth(m.month))}</b></div>
+  const rows = rc.months.map(m => `<div class="tr" style="min-width:720px"><div class="c1"><b>${esc(fmonth(m.month))}</b><div class="muted" style="font-size:12px">${m.from ? 'Statement covers ' + esc(fdate(m.from)) + ' to ' + esc(fdate(m.to)) : ''}</div></div>
     <div class="c r"><div class="muted" style="font-size:12px">Receipts in the app</div>${inr(m.recorded)}</div>
     <div class="c r"><div class="muted" style="font-size:12px">Bank credits</div>${inr(m.bankCredits)}</div>
     <div class="c r"><div class="muted" style="font-size:12px">Matched</div>${inr(m.matchedBank)}</div>

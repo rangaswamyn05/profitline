@@ -1796,13 +1796,13 @@ async function route(req, res) {
     // Reconciliation: what the team recorded against what the bank shows, month by month (credits = receipts, debits = payments).
     const debRows = (Array.isArray(body.debits) ? body.debits : []).slice(0, 5000).map(r => ({ date: String(r.date || '').slice(0, 10), amount: r2(r.amount), ref: String(r.ref || '').slice(0, 80), desc: String(r.desc || '').slice(0, 160) })).filter(r => r.date && r.amount > 0);
     const mo = d => String(d).slice(0, 7), months = {};
-    const M = k => months[k] || (months[k] = { month: k, recorded: 0, recordedCount: 0, matched: 0, matchedCount: 0, bankCredits: 0, bankCreditCount: 0, matchedBank: 0, paid: 0, paidCount: 0, paidMatched: 0, bankDebits: 0, bankDebitCount: 0, matchedDebits: 0 });
+    const M = k => months[k] || (months[k] = { from: '', to: '', month: k, recorded: 0, recordedCount: 0, matched: 0, matchedCount: 0, bankCredits: 0, bankCreditCount: 0, matchedBank: 0, paid: 0, paidCount: 0, paidMatched: 0, bankDebits: 0, bankDebitCount: 0, matchedDebits: 0 });
     const mine = p => p.status !== 'rejected' && p.mode !== 'cash' && p.mode !== 'card' && (!acct || !p.accountId || p.accountId === acct.id);
     const recs = (await db.all('payments')).filter(p => mine(p) && inRange(p));
     for (const p of recs) { const x = M(mo(p.date)); x.recorded = r2(x.recorded + p.amount); x.recordedCount++; if (p.status === 'verified' && p.verifyMethod === 'statement') { x.matched = r2(x.matched + p.amount); x.matchedCount++; } }
     const paired = new Set();
     rows.forEach((r, i) => {
-      const x = M(mo(r.date)); x.bankCredits = r2(x.bankCredits + r.amount); x.bankCreditCount++;
+      const x = M(mo(r.date)); if (!x.from || r.date < x.from) x.from = r.date; if (!x.to || r.date > x.to) x.to = r.date; x.bankCredits = r2(x.bankCredits + r.amount); x.bankCreditCount++;
       let ok = used.has(i);
       if (!ok) { const q = recs.find(p => !paired.has(p.id) && p.status === 'verified' && p.verifyMethod === 'statement' && Math.abs(p.amount - r.amount) < 0.005 && refHit(r, p) && dateOk(r, p)); if (q) { paired.add(q.id); ok = true; } }
       if (ok) x.matchedBank = r2(x.matchedBank + r.amount);
