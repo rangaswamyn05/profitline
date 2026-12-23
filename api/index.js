@@ -404,6 +404,36 @@ async function saveSettings(next) { if (await db.get('settings', 'main')) await 
 
 async function notify(to, text, orderCode) { try { await db.insert('notifications', { to, text: String(text).slice(0, 300), orderCode: orderCode || '', read: false }); } catch (e) { /* never block */ } }
 const mine = (n, me) => n.to === 'user:' + me.id || (n.to === 'role:owner' && me.role === 'owner') || (n.to === 'role:manager' && RANK[me.role] >= RANK.manager);
+
+// Compares what the team entered in the app with the lines of a bank statement, month by month (receipts vs bank credits, payments vs bank debits).
+async function buildRecon(rows, debRows, acct, from, to, used) {
+  used = used || new Set();
+  const day = d => Math.floor(Date.parse(String(d).slice(0, 10) + 'T00:00:00Z') / 86400000);
+  const refHit = (r, p) => [p.txnId, p.refNo].some(x => x && (r.ref + ' ' + r.desc).toLowerCase().includes(String(x).toLowerCase()));
+  const dateOk = (r, p) => Math.abs(day(r.date) - day(p.date)) <= 1;
+  const mo = d => String(d).slice(0, 7), months = {};
+  const M = k => months[k] || (months[k] = { from: '', to: '', month: k, recorded: 0, recordedCount: 0, matched: 0, matchedCount: 0, bankCredits: 0, bankCreditCount: 0, matchedBank: 0, paid: 0, paidCount: 0, paidMatched: 0, bankDebits: 0, bankDebitCount: 0, matchedDebits: 0 });
+  const mine = p => p.status !== 'rejected' && p.mode !== 'cash' && p.mode !== 'card' && (!acct || !p.accountId || p.accountId === acct.id);
+  const recs = (await db.all('payments')).filter(p => mine(p) && String(p.date).slice(0, 10) >= from && String(p.date).slice(0, 10) <= to);
+  for (const p of recs) { const x = M(mo(p.date)); x.recorded = r2(x.recorded + p.amount); x.recordedCount++; if (p.status === 'verified' && p.verifyMethod === 'statement') { x.matched = r2(x.matched + p.amount); x.matchedCount++; } }
+  const paired = new Set();
+  rows.forEach((r, i) => {
+    const x = M(mo(r.date)); x.bankCredits = r2(x.bankCredits + r.amount); x.bankCreditCount++;
+    if (!x.from || r.date < x.from) x.from = r.date; if (!x.to || r.date > x.to) x.to = r.date;
+    let ok = used.has(i);
+    if (!ok) { const q = recs.find(p => !paired.has(p.id) && p.status === 'verified' && p.verifyMethod === 'statement' && Math.abs(p.amount - r.amount) < 0.005 && refHit(r, p) && dateOk(r, p)); if (q) { paired.add(q.id); ok = true; } }
+    if (ok) x.matchedBank = r2(x.matchedBank + r.amount);
+  });
+  const outs = (await db.all('requests')).filter(q => q.kind === 'payout' && q.mode !== 'cash' && String(q.date) >= from && String(q.date) <= to);
+  const dUsed = new Set();
+  for (const q of outs) {
+    const x = M(mo(q.date)); x.paid = r2(x.paid + q.amount); x.paidCount++;
+    const k = debRows.findIndex((r, i) => !dUsed.has(i) && Math.abs(r.amount - q.amount) < 0.005 && Math.abs(day(r.date) - day(q.date)) <= 1 && (!q.txnId || (r.ref + ' ' + r.desc).toLowerCase().includes(String(q.txnId).toLowerCase())));
+    if (k >= 0) { dUsed.add(k); x.paidMatched = r2(x.paidMatched + q.amount); }
+  }
+  debRows.forEach((r, i) => { const x = M(mo(r.date)); x.bankDebits = r2(x.bankDebits + r.amount); x.bankDebitCount++; if (dUsed.has(i)) x.matchedDebits = r2(x.matchedDebits + r.amount); });
+  return { account: acct ? acct.name : '', hasDebits: debRows.length > 0, months: Object.values(months).sort((a, b) => a.month.localeCompare(b.month)).map(x => ({ ...x, creditsMatch: Math.abs(x.recorded - x.matched) < 0.005 && Math.abs(x.bankCredits - x.matchedBank) < 0.005, debitsMatch: debRows.length > 0 && Math.abs(x.paid - x.paidMatched) < 0.005 && Math.abs(x.bankDebits - x.matchedDebits) < 0.005 })) };
+}
 const inr = n => '₹' + Number(n).toLocaleString('en-IN');
 
 async function runConnectors(event, payment, order, me) {
@@ -1729,6 +1759,25 @@ async function route(req, res) {
   }
 
   // ----- bank statement matching
+  // Saved statements, so a business can pick any month later and check it again.
+  if (a === 'statement' && b === 'months' && m === 'GET') {
+    await authed(req, url, 'manager');
+    const set = {}; for (const f of (await db.all('requests')).filter(r => r.kind === 'stmtfile')) for (const l of (f.credits || []).concat(f.debits || [])) set[String(l.date).slice(0, 7)] = 1;
+    return send(res, 200, { months: Object.keys(set).sort().reverse() });
+  }
+  if (a === 'statement' && b === 'month' && m === 'GET') {
+    await authed(req, url, 'manager');
+    const key = String(url.searchParams.get('month') || ''); if (!/^\d{4}-\d{2}$/.test(key)) throw new HttpErr(400, 'Choose a month');
+    const st = await getSettings(); const accId = String(url.searchParams.get('accountId') || '');
+    const acct = (st.accounts || []).find(x => x.id === accId) || ((st.accounts || []).length === 1 ? st.accounts[0] : null);
+    const files = (await db.all('requests')).filter(r => r.kind === 'stmtfile' && (!acct || !r.accountId || r.accountId === acct.id));
+    // the same line in two uploads counts once; identical lines inside one upload all count
+    const pick = kind => { const best = {}; for (const f of files) { const cnt = {}, lines = {}; for (const l of (f[kind] || [])) { if (String(l.date).slice(0, 7) !== key) continue; const k2 = [l.date, l.amount, l.ref, l.desc].join('|'); cnt[k2] = (cnt[k2] || 0) + 1; lines[k2] = l; } for (const k2 in cnt) if (!best[k2] || cnt[k2] > best[k2].n) best[k2] = { n: cnt[k2], l: lines[k2] }; } const out = []; for (const k2 in best) for (let i = 0; i < best[k2].n; i++) out.push(best[k2].l); return out; };
+    const cr = pick('credits'), de = pick('debits');
+    if (!cr.length && !de.length) return send(res, 200, { empty: true, month: key, recon: null });
+    const last = cr.concat(de).map(l => l.date).sort().pop();
+    return send(res, 200, { month: key, current: key === new Date().toISOString().slice(0, 7), recon: await buildRecon(cr, de, acct, key + '-01', last, null) });
+  }
   if (a === 'statement' && m === 'POST') {
     const stT0 = Date.now();
     const me = await authed(req, url, 'manager');
@@ -1795,29 +1844,9 @@ async function route(req, res) {
       }
     }
     const unmatchedCredits = rows.filter((r, i) => !used.has(i));
-    // Reconciliation: what the team recorded against what the bank shows, month by month (credits = receipts, debits = payments).
     const debRows = (Array.isArray(body.debits) ? body.debits : []).slice(0, 5000).map(r => ({ date: String(r.date || '').slice(0, 10), amount: r2(r.amount), ref: String(r.ref || '').slice(0, 80), desc: String(r.desc || '').slice(0, 160) })).filter(r => r.date && r.amount > 0);
-    const mo = d => String(d).slice(0, 7), months = {};
-    const M = k => months[k] || (months[k] = { from: '', to: '', month: k, recorded: 0, recordedCount: 0, matched: 0, matchedCount: 0, bankCredits: 0, bankCreditCount: 0, matchedBank: 0, paid: 0, paidCount: 0, paidMatched: 0, bankDebits: 0, bankDebitCount: 0, matchedDebits: 0 });
-    const mine = p => p.status !== 'rejected' && p.mode !== 'cash' && p.mode !== 'card' && (!acct || !p.accountId || p.accountId === acct.id);
-    const recs = (await db.all('payments')).filter(p => mine(p) && inRange(p));
-    for (const p of recs) { const x = M(mo(p.date)); x.recorded = r2(x.recorded + p.amount); x.recordedCount++; if (p.status === 'verified' && p.verifyMethod === 'statement') { x.matched = r2(x.matched + p.amount); x.matchedCount++; } }
-    const paired = new Set();
-    rows.forEach((r, i) => {
-      const x = M(mo(r.date)); if (!x.from || r.date < x.from) x.from = r.date; if (!x.to || r.date > x.to) x.to = r.date; x.bankCredits = r2(x.bankCredits + r.amount); x.bankCreditCount++;
-      let ok = used.has(i);
-      if (!ok) { const q = recs.find(p => !paired.has(p.id) && p.status === 'verified' && p.verifyMethod === 'statement' && Math.abs(p.amount - r.amount) < 0.005 && refHit(r, p) && dateOk(r, p)); if (q) { paired.add(q.id); ok = true; } }
-      if (ok) x.matchedBank = r2(x.matchedBank + r.amount);
-    });
-    const outs = (await db.all('requests')).filter(q => q.kind === 'payout' && q.mode !== 'cash' && String(q.date) >= from && String(q.date) <= to);
-    const dUsed = new Set();
-    for (const q of outs) {
-      const x = M(mo(q.date)); x.paid = r2(x.paid + q.amount); x.paidCount++;
-      const k = debRows.findIndex((r, i) => !dUsed.has(i) && Math.abs(r.amount - q.amount) < 0.005 && Math.abs(day(r.date) - day(q.date)) <= 1 && (!q.txnId || (r.ref + ' ' + r.desc).toLowerCase().includes(String(q.txnId).toLowerCase())));
-      if (k >= 0) { dUsed.add(k); x.paidMatched = r2(x.paidMatched + q.amount); }
-    }
-    debRows.forEach((r, i) => { const x = M(mo(r.date)); x.bankDebits = r2(x.bankDebits + r.amount); x.bankDebitCount++; if (dUsed.has(i)) x.matchedDebits = r2(x.matchedDebits + r.amount); });
-    const recon = { account: acct ? acct.name : '', hasDebits: debRows.length > 0, months: Object.values(months).sort((a, b) => a.month.localeCompare(b.month)).map(x => ({ ...x, creditsMatch: Math.abs(x.recorded - x.matched) < 0.005 && Math.abs(x.bankCredits - x.matchedBank) < 0.005, debitsMatch: debRows.length > 0 && Math.abs(x.paid - x.paidMatched) < 0.005 && Math.abs(x.bankDebits - x.matchedDebits) < 0.005 })) };
+    const recon = await buildRecon(rows, debRows, acct, from, to, used);
+    try { await db.insert('requests', { kind: 'stmtfile', status: 'stored', accountId: acct ? acct.id : '', from, to, credits: rows.map(r => ({ date: r.date, amount: r.amount, ref: r.ref, desc: r.desc })), debits: debRows, by: me.name, byId: me.id }); } catch (e) { /* the check itself still worked */ }
     await audit(me, 'statement_checked', 'statement', from + ' to ' + to, `${rows.length} credits, ${matched.length} matched, ${flagged.length} flagged, ${unmatchedCredits.length} credits without a payment record`);
     return send(res, 200, { range: { from, to }, credits: rows.length, matched, flagged, untouched: pays.length - sorted.length, unmatchedCredits: unmatchedCredits.slice(0, 200), recon });
   }
