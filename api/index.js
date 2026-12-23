@@ -154,7 +154,7 @@ async function ensureDemoOrg() {
 // The original business and the demo are exempt. There is no payment gateway yet: the owner asks to subscribe and the builder switches the plan on after payment is received.
 const TRIAL_DAYS = 3; // only for businesses created before the free trial was removed; new sign-ups get none (noTrial)
 const FREE_DAYS = 0; // free buffer added to a first subscription (not a trial: payment comes first)
-const PLANS = { basic: { name: 'Basic', month: 2000, year: 10000 }, api: { name: 'With API integration', month: 2000, year: 12000 } };
+const PLANS = { basic: { name: 'Basic', month: 2000, year: 10000 }, api: { name: 'With system integration', month: 2500, year: 12000 } };
 // Razorpay (recurring): a Subscription charges the customer every month until they cancel.
 async function rzp(method, path, body) {
   const kid = process.env.RAZORPAY_KEY_ID || '', ksec = process.env.RAZORPAY_KEY_SECRET || '';
