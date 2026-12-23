@@ -1941,7 +1941,18 @@ async function route(req, res) {
       statementChecked: judged.length, statementMatched: judged.filter(p => p.verifyMethod === 'statement').length, statementMatchPct: pct(judged.filter(p => p.verifyMethod === 'statement').length, judged.length),
     };
     const fb = reqs.filter(r => r.kind === 'idea').reverse().map(r => ({ id: r.id, business: nameOf[orgOf(r)] || '(no name)', by: r.by, role: r.byRole || '', type: r.type, label: r.label || '', rating: r.rating || '', flowImageId: r.flowImageId || '', text: r.text, manualSteps: r.manualSteps || '', imageIds: r.imageIds || [], reply: r.reply || '', aiSummary: r.aiSummary || '', aiAt: r.aiAt || '', fixNote: r.fixNote || '', fixedAt: r.fixedAt || '', created: r.created, status: r.status }));
-    return send(res, 200, { businesses, activity, hidden: hiddenList, metrics, feedback: fb, ups: fb.filter(f => f.rating === 'up').length, downs: fb.filter(f => f.rating === 'down').length });
+    // Paying businesses and the Razorpay payment behind each (amount read from the audit line written when the payment was verified)
+    let subscriptions = [];
+    try {
+      const aud = (await db.allGlobal('audit')).filter(r => r.action === 'subscribed_online' || r.action === 'subscription_on');
+      subscriptions = sets.filter(st => st.id !== 'main' && st.subscription && st.subscription.active).map(st => {
+        const o = String(st.id).replace(/^main_/, ''), sub = st.subscription;
+        const au = aud.filter(r => orgOf(r) === o && r.action === 'subscribed_online').sort((x, y) => String(y.at).localeCompare(String(x.at)))[0];
+        const am = au && /Rs\s*([\d.,]+)/.exec(au.detail || '');
+        return { business: nameOf[o] || '(no name)', plan: sub.plan ? ((PLANS[sub.plan] && PLANS[sub.plan].name) || sub.plan) : '', term: sub.term || '', since: sub.since || '', until: sub.until || '', paymentId: sub.paymentId || '', via: sub.via || (sub.paymentId ? 'razorpay' : 'set by the builder'), amount: am ? Number(am[1].replace(/,/g, '')) : null };
+      });
+    } catch (e) { subscriptions = []; }
+    return send(res, 200, { businesses, subscriptions, activity, hidden: hiddenList, metrics, feedback: fb, ups: fb.filter(f => f.rating === 'up').length, downs: fb.filter(f => f.rating === 'down').length });
   }
 
   // ----- audit log
