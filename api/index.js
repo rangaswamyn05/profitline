@@ -1236,7 +1236,8 @@ async function route(req, res) {
       const needsReview = patch.total !== undefined && o.status !== 'pending' && RANK[me.role] < RANK.manager;
       const prevMr = o.modifiedReview && o.modifiedReview.pending ? o.modifiedReview : null;
       const mr = needsReview ? { pending: true, by: me.name, byId: me.id, at: new Date().toISOString(), what: 'Order value', from: prevMr ? prevMr.from : o.total, to: patch.total } : null;
-      await db.update('orders', o.id, { ...patch, ...(mr ? { modifiedReview: mr } : {}), editLog: [...(o.editLog || []), { by: me.name, at: new Date().toISOString(), changes: ch.join('; ') }].slice(-20) });
+      if (mr) for (const p of (await db.all('payments')).filter(x => x.orderCode === o.code && ['client_reported', 'cash_pending'].includes(x.status))) await db.update('payments', p.id, { status: 'flagged', reason: 'edited', prevStatus: p.status });
+      await db.update('orders', o.id, { ...patch, ...(mr ? { modifiedReview: mr, flagged: true } : {}), editLog: [...(o.editLog || []), { by: me.name, at: new Date().toISOString(), changes: ch.join('; ') }].slice(-20) });
       await audit(me, 'order_edited', 'order', o.code, ch.join('; '));
       if (mr) await notify('role:manager', `${me.name} changed the value of order ${o.code} from ₹${mr.from} to ₹${mr.to}. It needs your review.`, o.code);
       if (patch.total) await relaxOverpayFlags(me, o.code, patch.total);
@@ -1339,11 +1340,11 @@ async function route(req, res) {
       if (body.reject) {
         const why = String(body.reason || '').trim().slice(0, 200);
         await db.update('orders', o.id, { modifiedReview: { ...mr, pending: false, decision: 'rejected', decidedBy: me.name, decidedAt: now, reason: why }, flagged: true });
-        for (const p of pays.filter(x => x.orderCode === o.code && !['rejected', 'flagged'].includes(x.status))) await db.update('payments', p.id, { status: 'flagged', reason: 'change_rejected', prevStatus: p.status });
         await audit(me, 'order_change_rejected', 'order', o.code, `${mr.from} -> ${mr.to}. ${why}`);
         await notify('user:' + mr.byId, `${me.name} did not accept your change to order ${o.code}. It is flagged.`, o.code);
       } else {
-        await db.update('orders', o.id, { modifiedReview: { ...mr, pending: false, decision: 'ok', decidedBy: me.name, decidedAt: now } });
+        await db.update('orders', o.id, { modifiedReview: { ...mr, pending: false, decision: 'ok', decidedBy: me.name, decidedAt: now }, flagged: false });
+        for (const p of pays.filter(x => x.orderCode === o.code && x.status === 'flagged' && x.reason === 'edited')) await db.update('payments', p.id, { status: p.prevStatus || 'client_reported', reason: '' });
         await audit(me, 'order_change_reviewed', 'order', o.code, `${mr.from} -> ${mr.to}`);
       }
       return send(res, 200, { ok: true });
@@ -1497,7 +1498,8 @@ async function route(req, res) {
       const prevPm = p.modifiedReview && p.modifiedReview.pending ? p.modifiedReview : null;
       const amtChanged = patch.amount !== undefined && RANK[me.role] < RANK.manager;
       const pm = amtChanged ? { modifiedReview: { pending: true, by: me.name, byId: me.id, at: new Date().toISOString(), what: 'Amount', from: prevPm ? prevPm.from : p.amount, to: patch.amount } } : {};
-      const fresh = await db.update('payments', p.id, { ...patch, ...reval, ...pm, editLog: edits, userEdited: true, stmtUnableAt: '', stmtReason: '' });
+      const base = { ...p, ...reval }; const flagIt = amtChanged && !['rejected', 'flagged'].includes(base.status) ? { status: 'flagged', reason: 'edited', prevStatus: base.status } : {};
+      const fresh = await db.update('payments', p.id, { ...patch, ...reval, ...pm, ...flagIt, editLog: edits, userEdited: true, stmtUnableAt: '', stmtReason: '' });
       await audit(me, 'payment_edited', 'payment', p.id, `${p.orderCode}. ${ch.join('; ')}`);
       if (p.createdBy !== me.id) await notify('user:' + p.createdBy, `${p.orderCode}: ${me.name} corrected your ${inr(p.amount)} entry.`, p.orderCode);
       else { await notify('role:manager', amtChanged ? `${me.name} changed a payment amount on ${p.orderCode} from ₹${pm.modifiedReview.from} to ₹${pm.modifiedReview.to}. It needs your review.` : `${me.name} corrected a payment on ${p.orderCode} (${ch.join('; ').slice(0, 120)}).`, p.orderCode); }
@@ -1579,9 +1581,9 @@ async function route(req, res) {
       const now = new Date().toISOString();
       if (body.reject) {
         const why = String(body.reason || '').trim().slice(0, 200);
-        return done({ modifiedReview: { ...mr, pending: false, decision: 'rejected', decidedBy: me.name, decidedAt: now, reason: why }, status: 'flagged', reason: 'change_rejected', prevStatus: p.status }, 'payment_change_rejected', `${mr.from} -> ${mr.to}. ${why}`, 'flagged');
+        return done({ modifiedReview: { ...mr, pending: false, decision: 'rejected', decidedBy: me.name, decidedAt: now, reason: why }, status: 'flagged', reason: 'change_rejected' }, 'payment_change_rejected', `${mr.from} -> ${mr.to}. ${why}`, 'flagged');
       }
-      return done({ modifiedReview: { ...mr, pending: false, decision: 'ok', decidedBy: me.name, decidedAt: now } }, 'payment_change_reviewed', `${mr.from} -> ${mr.to}`, 'change_reviewed');
+      return done({ modifiedReview: { ...mr, pending: false, decision: 'ok', decidedBy: me.name, decidedAt: now }, ...(p.status === 'flagged' && p.reason === 'edited' ? { status: p.prevStatus || 'client_reported', reason: '' } : {}) }, 'payment_change_reviewed', `${mr.from} -> ${mr.to}`, 'change_reviewed');
     }
     if (c === 'release' && m === 'POST') {
       if (p.status !== 'flagged') throw new HttpErr(409, 'This payment is not flagged');
