@@ -1337,13 +1337,13 @@ async function route(req, res) {
       const body = await readBody(req), mr = o.modifiedReview;
       if (!mr || !mr.pending) throw new HttpErr(409, 'Nothing to review on this order');
       const now = new Date().toISOString();
-      if (body.reject) {
+      if (body.reject && mr.decision !== 'rejected') {
         const why = String(body.reason || '').trim().slice(0, 200);
-        await db.update('orders', o.id, { modifiedReview: { ...mr, pending: false, decision: 'rejected', decidedBy: me.name, decidedAt: now, reason: why }, flagged: true });
+        await db.update('orders', o.id, { modifiedReview: { ...mr, pending: true, decision: 'rejected', decidedBy: me.name, decidedAt: now, reason: why }, flagged: true });
         await audit(me, 'order_change_rejected', 'order', o.code, `${mr.from} -> ${mr.to}. ${why}`);
         await notify('user:' + mr.byId, `${me.name} did not accept your change to order ${o.code}. It is flagged.`, o.code);
       } else {
-        await db.update('orders', o.id, { modifiedReview: { ...mr, pending: false, decision: 'ok', decidedBy: me.name, decidedAt: now }, flagged: false });
+        await db.update('orders', o.id, { modifiedReview: { ...mr, pending: false, decision: mr.decision === 'rejected' ? 'sorted' : 'ok', decidedBy: me.name, decidedAt: now }, flagged: false });
         for (const p of pays.filter(x => x.orderCode === o.code && x.status === 'flagged' && x.reason === 'edited')) await db.update('payments', p.id, { status: p.prevStatus || 'client_reported', reason: '' });
         await audit(me, 'order_change_reviewed', 'order', o.code, `${mr.from} -> ${mr.to}`);
       }
@@ -1579,11 +1579,11 @@ async function route(req, res) {
       const mr = p.modifiedReview;
       if (!mr || !mr.pending) throw new HttpErr(409, 'Nothing to review on this payment');
       const now = new Date().toISOString();
-      if (body.reject) {
+      if (body.reject && mr.decision !== 'rejected') {
         const why = String(body.reason || '').trim().slice(0, 200);
-        return done({ modifiedReview: { ...mr, pending: false, decision: 'rejected', decidedBy: me.name, decidedAt: now, reason: why }, status: 'flagged', reason: 'change_rejected' }, 'payment_change_rejected', `${mr.from} -> ${mr.to}. ${why}`, 'flagged');
+        return done({ modifiedReview: { ...mr, pending: true, decision: 'rejected', decidedBy: me.name, decidedAt: now, reason: why }, status: 'flagged', reason: 'change_rejected' }, 'payment_change_rejected', `${mr.from} -> ${mr.to}. ${why}`, 'flagged');
       }
-      return done({ modifiedReview: { ...mr, pending: false, decision: 'ok', decidedBy: me.name, decidedAt: now }, ...(p.status === 'flagged' && p.reason === 'edited' ? { status: p.prevStatus || 'client_reported', reason: '' } : {}) }, 'payment_change_reviewed', `${mr.from} -> ${mr.to}`, 'change_reviewed');
+      return done({ modifiedReview: { ...mr, pending: false, decision: mr.decision === 'rejected' ? 'sorted' : 'ok', decidedBy: me.name, decidedAt: now }, ...(p.status === 'flagged' && ['edited', 'change_rejected'].includes(p.reason) ? { status: p.prevStatus || 'client_reported', reason: '' } : {}) }, 'payment_change_reviewed', `${mr.from} -> ${mr.to}`, 'change_reviewed');
     }
     if (c === 'release' && m === 'POST') {
       if (p.status !== 'flagged') throw new HttpErr(409, 'This payment is not flagged');
