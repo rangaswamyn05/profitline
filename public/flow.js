@@ -124,7 +124,7 @@ async function readShot(P, file, redraw) {
       const p = r.parsed;
       if (p.amount) P.amount = String(p.amount);
       { const st = String(p.amount || ''), alt = p.altAmount || (r.source === 'browser' && st.length > 1 && /[27]/.test(st[0]) && Number(st.slice(1)) > 0 ? Number(st.slice(1)) : 0);
-        P.amtAlts = (p.amountUnsure || r.source === 'browser') && p.amount ? [...new Set([p.amount, alt].filter(Boolean))] : []; P.amtOk = false; P.rawText = r.rawText || ''; }
+        P.amtAlts = (p.amountUnsure || r.source === 'browser') && p.amount && alt ? [...new Set([p.amount, alt].filter(Boolean))] : []; P.amtOk = !P.amtAlts.length; P.rawText = r.rawText || ''; }
       if (p.date) { P.date = p.date; P.time = p.time || ''; }
       if (p.txnId) P.txnId = p.txnId; if (p.refNo) P.refNo = p.refNo;
       if (p.payer) P.payer = p.payer; if (p.payee) P.payee = p.payee;
@@ -724,3 +724,30 @@ Object.assign(ACT, {
     }
   },
 });
+
+// ---------- Indian date entry: every date box shows and takes DD/MM/YYYY, whatever the browser's own language is.
+(function () {
+  const pad = n => String(n).padStart(2, '0');
+  const show = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
+  const parse = t => { const m = /^\s*(\d{1,2})[\/\-. ](\d{1,2})[\/\-. ](\d{4})\s*$/.exec(t || ''); if (!m) return null; const d = +m[1], mo = +m[2], y = +m[3], dt = new Date(Date.UTC(y, mo - 1, d)); return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d ? `${y}-${pad(mo)}-${pad(d)}` : null; };
+  const enhance = el => {
+    if (el.dataset.dmy) return; el.dataset.dmy = '1';
+    const wrap = document.createElement('span'); wrap.style.cssText = 'position:relative;display:inline-flex;align-items:center;width:' + (el.style.width === 'auto' ? 'auto' : '100%') + ';gap:6px';
+    const txt = document.createElement('input'); txt.type = 'text'; txt.className = el.className; txt.inputMode = 'numeric'; txt.placeholder = 'DD/MM/YYYY'; txt.autocomplete = 'off'; txt.maxLength = 10; txt.style.cssText = el.style.cssText + ';flex:1;min-width:0'; txt.setAttribute('aria-label', (el.getAttribute('aria-label') || 'Date') + ' (DD/MM/YYYY)'); if (el.required) txt.required = true;
+    const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = '📅'; btn.setAttribute('aria-label', 'Pick a date'); btn.className = 'btn s'; btn.style.cssText = 'flex:none;padding:0 10px;min-height:44px';
+    el.parentNode.insertBefore(wrap, el); wrap.appendChild(txt); wrap.appendChild(btn); wrap.appendChild(el);
+    el.style.cssText = 'position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none'; el.tabIndex = -1; el.required = false;
+    const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    Object.defineProperty(el, 'value', { get() { return proto.get.call(el); }, set(v) { proto.set.call(el, v); txt.value = show(v); txt.style.outline = ''; }, configurable: true });
+    txt.value = show(el.value);
+    const fire = () => { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+    const take = () => { const iso = parse(txt.value); if (!iso) { txt.style.outline = txt.value ? '2px solid #B42318' : ''; if (!txt.value && el.value) { proto.set.call(el, ''); fire(); } return; } if ((el.max && iso > el.max) || (el.min && iso < el.min)) { txt.style.outline = '2px solid #B42318'; return; } txt.style.outline = ''; if (iso !== el.value) { proto.set.call(el, iso); fire(); } };
+    txt.addEventListener('input', () => { let v = txt.value.replace(/[^\d\/\-. ]/g, ''); if (/^\d{2}$/.test(v) || /^\d{2}\/\d{2}$/.test(v)) { if (txt.dataset.last && txt.dataset.last.length > v.length) { } else v += '/'; } txt.dataset.last = v; txt.value = v; if (v.length >= 8) take(); });
+    txt.addEventListener('change', take); txt.addEventListener('blur', take);
+    btn.addEventListener('click', () => { try { el.showPicker ? el.showPicker() : el.click(); } catch (x) { el.focus(); } });
+    el.addEventListener('change', () => { txt.value = show(el.value); txt.style.outline = ''; });
+  };
+  const scan = () => document.querySelectorAll('input[type="date"]:not([data-dmy])').forEach(enhance);
+  new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+  scan();
+})();
