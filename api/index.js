@@ -1239,6 +1239,7 @@ async function route(req, res) {
       if (mr) for (const p of (await db.all('payments')).filter(x => x.orderCode === o.code && ['client_reported', 'cash_pending'].includes(x.status))) await db.update('payments', p.id, { status: 'flagged', reason: 'edited', prevStatus: p.status });
       await db.update('orders', o.id, { ...patch, ...(mr ? { modifiedReview: mr, flagged: true } : {}), editLog: [...(o.editLog || []), { by: me.name, at: new Date().toISOString(), changes: ch.join('; ') }].slice(-20) });
       await audit(me, 'order_edited', 'order', o.code, ch.join('; '));
+      if (mr) await notify('role:owner', `${me.name} changed order ${o.code} from ₹${mr.from} to ₹${mr.to}. Flagged at risk until a manager reviews it.`, o.code);
       if (mr) await notify('role:manager', `${me.name} changed the value of order ${o.code} from ₹${mr.from} to ₹${mr.to}. It needs your review.`, o.code);
       if (patch.total) await relaxOverpayFlags(me, o.code, patch.total);
       if (o.status === 'pending') await notify('role:manager', `${me.name} corrected order ${o.code} (${ch.join('; ').slice(0, 120)}). It is still waiting for approval.`, o.code);
@@ -1502,7 +1503,8 @@ async function route(req, res) {
       const fresh = await db.update('payments', p.id, { ...patch, ...reval, ...pm, ...flagIt, editLog: edits, userEdited: true, stmtUnableAt: '', stmtReason: '' });
       await audit(me, 'payment_edited', 'payment', p.id, `${p.orderCode}. ${ch.join('; ')}`);
       if (p.createdBy !== me.id) await notify('user:' + p.createdBy, `${p.orderCode}: ${me.name} corrected your ${inr(p.amount)} entry.`, p.orderCode);
-      else { await notify('role:manager', amtChanged ? `${me.name} changed a payment amount on ${p.orderCode} from ₹${pm.modifiedReview.from} to ₹${pm.modifiedReview.to}. It needs your review.` : `${me.name} corrected a payment on ${p.orderCode} (${ch.join('; ').slice(0, 120)}).`, p.orderCode); }
+      else { if (amtChanged) await notify('role:owner', `${me.name} changed a payment on ${p.orderCode} from ₹${pm.modifiedReview.from} to ₹${pm.modifiedReview.to}. Flagged at risk until a manager reviews it.`, p.orderCode);
+        await notify('role:manager', amtChanged ? `${me.name} changed a payment amount on ${p.orderCode} from ₹${pm.modifiedReview.from} to ₹${pm.modifiedReview.to}. It needs your review.` : `${me.name} corrected a payment on ${p.orderCode} (${ch.join('; ').slice(0, 120)}).`, p.orderCode); }
       return send(res, 200, { ok: true, changed: true });
     }
     if (b && b !== 'mine' && c === 'delete-request' && m === 'POST') {
@@ -1592,7 +1594,7 @@ async function route(req, res) {
     }
     if (c === 'reject' && m === 'POST') {
       if (String(body.reason || '').trim().length < 3) throw new HttpErr(400, 'Give a reason');
-      return done({ status: 'rejected', rejectReason: String(body.reason).slice(0, 200) }, 'payment_rejected', body.reason, 'rejected');
+      return done({ status: 'rejected', ...(p.status === 'flagged' ? { caught: true } : {}), rejectReason: String(body.reason).slice(0, 200) }, 'payment_rejected', body.reason, 'rejected');
     }
     if (c === 'flag' && m === 'POST') {
       if (String(body.reason || '').trim().length < 3) throw new HttpErr(400, 'Give a reason');
@@ -2040,6 +2042,8 @@ async function route(req, res) {
           recAmt: ps.filter(p => p.status !== 'rejected').reduce((n, p) => n + (Number(p.amount) || 0), 0),
           ctlAmt: ps.filter(p => VERIFIED.includes(p.status)).reduce((n, p) => n + (Number(p.amount) || 0), 0),
           bankAmt: ps.filter(p => p.status === 'verified' && p.verifyMethod === 'statement').reduce((n, p) => n + (Number(p.amount) || 0), 0),
+          safeAmt: ps.filter(p => (p.modifiedReview && p.modifiedReview.decision === 'sorted') || (p.caught && p.status === 'rejected')).reduce((n, p) => n + (Number(p.amount) || 0), 0),
+          safeN: ps.filter(p => (p.modifiedReview && p.modifiedReview.decision === 'sorted') || (p.caught && p.status === 'rejected')).length,
           flagAmt: ps.filter(p => p.status === 'flagged').reduce((n, p) => n + (Number(p.amount) || 0), 0),
           outAmt: reqs.filter(r => r.kind === 'payout' && orgOf(r) === o).reduce((n, r) => n + (Number(r.amount) || 0), 0),
           outProof: reqs.filter(r => r.kind === 'payout' && orgOf(r) === o && (r.txnId || r.refNo || r.imageId || r.mode === 'cash')).length,
@@ -2069,6 +2073,7 @@ async function route(req, res) {
     const score = {
       moneyRecorded: Math.round(live.reduce((n, p) => n + (Number(p.amount) || 0), 0) * 100) / 100,
       moneyControlled: Math.round(live.filter(p => VERIFIED.includes(p.status)).reduce((n, p) => n + (Number(p.amount) || 0), 0) * 100) / 100,
+      moneySafe: Math.round(pays.filter(p => ((p.modifiedReview && p.modifiedReview.decision === 'sorted') || (p.caught && p.status === 'rejected'))).reduce((n, p) => n + (Number(p.amount) || 0), 0) * 100) / 100,
       moneyFlagged: Math.round(live.filter(p => p.status === 'flagged').reduce((n, p) => n + (Number(p.amount) || 0), 0) * 100) / 100,
       moneyByBank: Math.round(live.filter(p => p.status === 'verified' && p.verifyMethod === 'statement').reduce((n, p) => n + (Number(p.amount) || 0), 0) * 100) / 100,
       txnUps: txnFb.filter(r => r.rating === 'up').length, txnDowns: txnFb.filter(r => r.rating === 'down').length,
