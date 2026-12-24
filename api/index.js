@@ -1979,6 +1979,8 @@ async function route(req, res) {
     const ACT = { signup: 'Signed up', login: 'Signed in', settings_updated: 'Saved business settings', subscribe_requested: 'Asked to subscribe', subscribed_online: 'Subscribed online', user_created: 'Added a team member', order_created: 'Created an order', payment_added: 'Added a payment' };
     let activity = [];
     try { activity = skipDemo(await db.allGlobal('audit')).filter(r => ACT[r.action]).sort((p, q) => String(q.at).localeCompare(String(p.at))).slice(0, 80).map(r => ({ at: r.at, business: nameOf[orgOf(r)] || '(no name)', by: r.by || '', what: ACT[r.action] })); } catch (e) { activity = []; }
+    // An escalation is any issue raised: escalated on purpose, a business problem, a broken or confusing report, or a thumbs down. Praise and thumbs up are not.
+    const isEsc = r => r.kind === 'idea' && (r.escalated || r.type === 'problem' || r.label === 'broken' || r.label === 'confusing' || r.rating === 'down');
     let auditAll = []; try { auditAll = await db.allGlobal('audit'); } catch (e) { /* optional */ }
     const businesses = orgs.map(o => {
       const st = sets.find(x => (x.id === 'main' ? 'main' : String(x.id).replace(/^main_/, '')) === o) || {}, b = st.business || {};
@@ -2003,8 +2005,8 @@ async function route(req, res) {
           validated: av, validatedPct: sh.length ? Math.round(av * 1000 / sh.length) / 10 : null,
           validateSec: vals.length ? Math.round(med(vals.map(p => p.stmtMatchMs / 1000)) * 10) / 10 : null,
           ups: tf.filter(r => r.rating === 'up').length, downs: tf.filter(r => r.rating === 'down').length,
-          escalated: reqs.filter(r => r.kind === 'idea' && orgOf(r) === o && r.escalated && r.status === 'with_builder').length,
-          escalatedAll: reqs.filter(r => r.kind === 'idea' && orgOf(r) === o && r.escalated).length,
+          escalated: reqs.filter(r => isEsc(r) && orgOf(r) === o && r.status !== 'resolved').length,
+          escalatedAll: reqs.filter(r => isEsc(r) && orgOf(r) === o).length, feedbackAll: reqs.filter(r => r.kind === 'idea' && orgOf(r) === o).length,
           corrected: rd.filter(p => (p.edited || []).length).length, correctedPct: rd.length ? Math.round(rd.filter(p => (p.edited || []).length).length * 1000 / rd.length) / 10 : null, fieldFixes: ed,
         };
         return { accuracy: acc, autoPct: auto, shots: sh.length, level, mt };
