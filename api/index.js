@@ -530,6 +530,7 @@ async function addPayment(me, order, body, opts = {}) {
     orderCode: order.code, mode, amount, date, txnId, refNo, seq, seqReason, payer: String(body.payer || '').trim().slice(0, 80), payee: String(body.payee || '').trim().slice(0, 80),
     imageId: body.imageId || '', note: String(body.note || '').slice(0, 200), status, reason, approval,
     createdBy: me.id, createdByName: me.name, ocr: body.ocr ? String(body.ocr).slice(0, 20) : '',
+    uploadMs: Number(body.uploadMs) > 0 && Number(body.uploadMs) < 1800000 ? Math.round(Number(body.uploadMs)) : 0,
     readMs: Number(body.readMs) > 0 && Number(body.readMs) < 600000 ? Math.round(Number(body.readMs)) : 0,
     edited: Array.isArray(body.edited) ? body.edited.filter(x => ['amount', 'date', 'time', 'txnId', 'refNo', 'payer', 'payee'].includes(x)).slice(0, 7) : [],
     amtConfirm: body.amtConfirm === true,
@@ -1936,6 +1937,7 @@ async function route(req, res) {
         await runConnectors('verified', { ...p, status: 'verified' }, allOrders.find(o => o.code === p.orderCode) || { code: p.orderCode }, me);
         await approveOnValidation(me, p.orderCode);
         await autoClose(me, p.orderCode);
+        try { await db.update('payments', p.id, { stmtTotalMs: Date.now() - stT0 }); } catch (e) { /* timing only */ }
       } else if (p.status === 'client_reported') {
         const sameId = p.txnId ? rows.find(r => refHit(r, p)) : null;
         const sameAmt = rows.find(r => Math.abs(r.amount - p.amount) < 0.005);
@@ -2050,9 +2052,12 @@ async function route(req, res) {
           receipts: ps.filter(p => p.status !== 'rejected').length, paymentsOut: reqs.filter(r => r.kind === 'payout' && orgOf(r) === o).length,
           transactions: ps.filter(p => p.status !== 'rejected').length + reqs.filter(r => r.kind === 'payout' && orgOf(r) === o).length,
           cash: ps.filter(p => p.status !== 'rejected' && p.mode === 'cash').length + reqs.filter(r => r.kind === 'payout' && orgOf(r) === o && r.mode === 'cash').length, shots: sh.length, read: rd.length,
+          uploadSec: (() => { const u = rd.filter(p => p.uploadMs > 0); return u.length ? Math.round(med(u.map(p => p.uploadMs)) / 100) / 10 : null; })(),
           readSec: timedP.length ? Math.round(med(timedP.map(p => p.readMs)) / 100) / 10 : null,
           fullyCorrectPct: rd.length ? Math.round(rd.filter(p => !(p.edited || []).length).length * 1000 / rd.length) / 10 : null,
           validated: av, validatedPct: sh.length ? Math.round(av * 1000 / sh.length) / 10 : null,
+          endToEndSec: (() => { const e = vals.filter(p => p.uploadMs > 0).map(p => (p.uploadMs + (p.stmtTotalMs || p.stmtMatchMs)) / 1000); return e.length ? Math.round(med(e) * 10) / 10 : null; })(),
+          endToEndN: vals.filter(p => p.uploadMs > 0).length,
           validateSec: vals.length ? Math.round(med(vals.map(p => p.stmtMatchMs / 1000)) * 10) / 10 : null,
           ups: tf.filter(r => r.rating === 'up').length, downs: tf.filter(r => r.rating === 'down').length,
           escalated: reqs.filter(r => isEsc(r) && orgOf(r) === o && r.status !== 'resolved').length,

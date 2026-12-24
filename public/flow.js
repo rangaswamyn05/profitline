@@ -113,7 +113,7 @@ async function downscale(file, max = 2000, q = 0.85) {
 }
 async function readShot(P, file, redraw) {
   if (!file.type.startsWith('image/')) { toast('Please drop a screenshot or photo (an image).', true); return; }
-  P.busy = true; P.ocrMsg = ''; P.err = ''; P.dateTyped = false; const t0r = Date.now();
+  P.busy = true; P.ocrMsg = ''; P.err = ''; P.dateTyped = false; const t0r = Date.now(); P.t0 = t0r;
   try {
     P.preview = await downscale(file); redraw();
     const { id } = await api('POST', 'images', { dataUrl: P.preview }); P.imageId = id;
@@ -143,7 +143,7 @@ function payCheck(P) {
   if (P.mode !== 'cash' && !String(P.txnId).trim() && !(String(P.refNo || '').trim() && P.mode !== 'cheque' && P.mode !== 'card')) return (P.mode === 'cheque' ? 'No cheque number. Type it from the photo, or use a photo that shows it.' : P.mode === 'card' ? 'No payment ID. Type it from the receipt, or use a screenshot that shows it.' : 'Enter the Transaction ID or the Reference number (one of the two). Type it from the screenshot.');
   return '';
 }
-const payBody = P => ({ mode: P.mode, amount: String(P.amount).replace(/,/g, ''), date: (P.date || P.today) + (P.date && P.time ? 'T' + P.time : ''), txnId: P.txnId, refNo: P.refNo || '', payer: P.payer, payee: P.payee, imageId: P.imageId, ocr: P.ocr, readMs: P.readMs || 0, amtConfirm: !!P.amtConfirm, edited: P.read ? ['amount', 'date', 'time', 'txnId', 'refNo', 'payer', 'payee'].filter(f => String(f === 'amount' ? String(P.amount).replace(/,/g, '') : P[f] || '').trim() !== String(P.read[f] || '').replace(/,/g, '').trim()) : [] });
+const payBody = P => ({ mode: P.mode, amount: String(P.amount).replace(/,/g, ''), date: (P.date || P.today) + (P.date && P.time ? 'T' + P.time : ''), txnId: P.txnId, refNo: P.refNo || '', payer: P.payer, payee: P.payee, imageId: P.imageId, ocr: P.ocr, readMs: P.readMs || 0, uploadMs: P.t0 ? Date.now() - P.t0 : 0, amtConfirm: !!P.amtConfirm, edited: P.read ? ['amount', 'date', 'time', 'txnId', 'refNo', 'payer', 'payee'].filter(f => String(f === 'amount' ? String(P.amount).replace(/,/g, '') : P[f] || '').trim() !== String(P.read[f] || '').replace(/,/g, '').trim()) : [] });
 
 // ---------- Add payment (sales) ----------
 function viewAdd() {
