@@ -385,6 +385,7 @@ function orderView(o, allPays) {
     pendingCash: pays.filter(p => p.status === 'cash_pending').length,
     pendingOwner: live.filter(p => p.approval === 'pending_owner').length,
     flaggedCount: pays.filter(p => p.status === 'flagged').length,
+    modifiedReview: o.modifiedReview && o.modifiedReview.pending ? o.modifiedReview : null,
   };
 }
 
@@ -1225,15 +1226,19 @@ async function route(req, res) {
       const o = (await db.all('orders')).find(x => lc(x.code) === lc(b));
       if (!o) throw new HttpErr(404, 'Order not found');
       if (o.createdById !== me.id && RANK[me.role] < RANK.manager) throw new HttpErr(403, 'You can only edit orders you created');
-      if (o.status !== 'pending' && RANK[me.role] < RANK.manager) throw new HttpErr(403, 'This order is approved, so it is locked. Ask your manager to adjust it.');
       if (o.status === 'closed') throw new HttpErr(409, 'This order is closed');
       const body = await readBody(req), patch = {}, ch = [];
       if (body.customer !== undefined) { const v = String(body.customer).trim().slice(0, 80); if (!v) throw new HttpErr(400, 'Enter the client name'); if (v !== o.customer) { patch.customer = v; ch.push(`client: ${o.customer} -> ${v}`); } }
       if (body.total !== undefined) { const t = r2(body.total); if (!(t > 0)) throw new HttpErr(400, 'Enter a valid total'); if (t !== o.total) { patch.total = t; ch.push(`total: ${o.total} -> ${t}`); } }
       if (body.note !== undefined && String(body.note).slice(0, 200) !== (o.note || '')) { patch.note = String(body.note).slice(0, 200); ch.push('note changed'); }
       if (!ch.length) return send(res, 200, { ok: true, changed: false });
-      await db.update('orders', o.id, { ...patch, editLog: [...(o.editLog || []), { by: me.name, at: new Date().toISOString(), changes: ch.join('; ') }].slice(-20) });
+      // A team member's change to an approved order's value goes in at once, and the manager is asked to review it.
+      const needsReview = patch.total !== undefined && o.status !== 'pending' && RANK[me.role] < RANK.manager;
+      const prevMr = o.modifiedReview && o.modifiedReview.pending ? o.modifiedReview : null;
+      const mr = needsReview ? { pending: true, by: me.name, byId: me.id, at: new Date().toISOString(), what: 'Order value', from: prevMr ? prevMr.from : o.total, to: patch.total } : null;
+      await db.update('orders', o.id, { ...patch, ...(mr ? { modifiedReview: mr } : {}), editLog: [...(o.editLog || []), { by: me.name, at: new Date().toISOString(), changes: ch.join('; ') }].slice(-20) });
       await audit(me, 'order_edited', 'order', o.code, ch.join('; '));
+      if (mr) await notify('role:manager', `${me.name} changed the value of order ${o.code} from ₹${mr.from} to ₹${mr.to}. It needs your review.`, o.code);
       if (patch.total) await relaxOverpayFlags(me, o.code, patch.total);
       if (o.status === 'pending') await notify('role:manager', `${me.name} corrected order ${o.code} (${ch.join('; ').slice(0, 120)}). It is still waiting for approval.`, o.code);
       return send(res, 200, { ok: true, changed: true });
@@ -1325,6 +1330,23 @@ async function route(req, res) {
       await audit(me, 'order_updated', 'order', o.code, Object.entries(patch).map(([k, v]) => `${k}: ${o[k]} -> ${v}`).join('; '));
       if (patch.total) await relaxOverpayFlags(me, o.code, patch.total);
       return send(res, 200, { order: orderView(n, pays) });
+    }
+    if (c === 'modified-ok' && m === 'POST') {
+      if (RANK[me.role] < RANK.manager) throw new HttpErr(403, 'Only a manager can review this');
+      const body = await readBody(req), mr = o.modifiedReview;
+      if (!mr || !mr.pending) throw new HttpErr(409, 'Nothing to review on this order');
+      const now = new Date().toISOString();
+      if (body.reject) {
+        const why = String(body.reason || '').trim().slice(0, 200);
+        await db.update('orders', o.id, { modifiedReview: { ...mr, pending: false, decision: 'rejected', decidedBy: me.name, decidedAt: now, reason: why }, flagged: true });
+        for (const p of pays.filter(x => x.orderCode === o.code && !['rejected', 'flagged'].includes(x.status))) await db.update('payments', p.id, { status: 'flagged', reason: 'change_rejected', prevStatus: p.status });
+        await audit(me, 'order_change_rejected', 'order', o.code, `${mr.from} -> ${mr.to}. ${why}`);
+        await notify('user:' + mr.byId, `${me.name} did not accept your change to order ${o.code}. It is flagged.`, o.code);
+      } else {
+        await db.update('orders', o.id, { modifiedReview: { ...mr, pending: false, decision: 'ok', decidedBy: me.name, decidedAt: now } });
+        await audit(me, 'order_change_reviewed', 'order', o.code, `${mr.from} -> ${mr.to}`);
+      }
+      return send(res, 200, { ok: true });
     }
     if (c === 'close' && m === 'POST') {
       const body = await readBody(req);
@@ -1450,7 +1472,7 @@ async function route(req, res) {
       const p = await db.get('payments', b);
       if (!p) throw new HttpErr(404, 'Payment not found');
       if (p.createdBy !== me.id && RANK[me.role] < RANK.manager) throw new HttpErr(403, 'You can only edit payments you added');
-      if (['verified', 'cash_confirmed'].includes(p.status)) throw new HttpErr(409, 'This payment is already validated, so it is locked. Ask to delete it and add it again.');
+      const wasValidated = ['verified', 'cash_confirmed'].includes(p.status);
       if (p.status === 'rejected') throw new HttpErr(409, 'This payment was removed');
       if (p.deleteRequest && p.deleteRequest.status === 'pending') throw new HttpErr(409, 'A delete request is waiting for approval');
       const patch = {}, ch = [];
@@ -1470,10 +1492,15 @@ async function route(req, res) {
       }
       if (!ch.length) return send(res, 200, { ok: true, changed: false });
       const edits = [...(p.editLog || []), { by: me.name, at: new Date().toISOString(), changes: ch.join('; ') }].slice(-20);
-      const fresh = await db.update('payments', p.id, { ...patch, editLog: edits, userEdited: true, stmtUnableAt: '', stmtReason: '' });
+      // The change goes in at once. A validated payment loses its validation (the bank match no longer holds), and a changed amount is sent to the manager to review.
+      const reval = wasValidated ? (p.mode === 'cash' ? { status: 'cash_pending', approval: 'pending_owner', verifyMethod: '' } : { status: 'client_reported', verifyMethod: '' }) : {};
+      const prevPm = p.modifiedReview && p.modifiedReview.pending ? p.modifiedReview : null;
+      const amtChanged = patch.amount !== undefined && RANK[me.role] < RANK.manager;
+      const pm = amtChanged ? { modifiedReview: { pending: true, by: me.name, byId: me.id, at: new Date().toISOString(), what: 'Amount', from: prevPm ? prevPm.from : p.amount, to: patch.amount } } : {};
+      const fresh = await db.update('payments', p.id, { ...patch, ...reval, ...pm, editLog: edits, userEdited: true, stmtUnableAt: '', stmtReason: '' });
       await audit(me, 'payment_edited', 'payment', p.id, `${p.orderCode}. ${ch.join('; ')}`);
       if (p.createdBy !== me.id) await notify('user:' + p.createdBy, `${p.orderCode}: ${me.name} corrected your ${inr(p.amount)} entry.`, p.orderCode);
-      else { await notify('role:manager', `${me.name} corrected a payment on ${p.orderCode} (${ch.join('; ').slice(0, 120)}).`, p.orderCode); }
+      else { await notify('role:manager', amtChanged ? `${me.name} changed a payment amount on ${p.orderCode} from ₹${pm.modifiedReview.from} to ₹${pm.modifiedReview.to}. It needs your review.` : `${me.name} corrected a payment on ${p.orderCode} (${ch.join('; ').slice(0, 120)}).`, p.orderCode); }
       return send(res, 200, { ok: true, changed: true });
     }
     if (b && b !== 'mine' && c === 'delete-request' && m === 'POST') {
@@ -1544,6 +1571,17 @@ async function route(req, res) {
       if (p.createdBy === me.id) throw new HttpErr(403, 'You logged this entry, so someone else must verify it');
       if (String(body.note || '').trim().length < 5) throw new HttpErr(400, 'Write how you checked it (at least a few words)');
       return done({ status: 'verified', verifyMethod: 'manual', verifiedBy: me.name, verifiedAt: new Date().toISOString(), verifyNote: String(body.note).slice(0, 200) }, 'payment_verified_manual', body.note, 'verified');
+    }
+    if (c === 'modified-ok' && m === 'POST') {
+      if (RANK[me.role] < RANK.manager) throw new HttpErr(403, 'Only a manager can review this');
+      const mr = p.modifiedReview;
+      if (!mr || !mr.pending) throw new HttpErr(409, 'Nothing to review on this payment');
+      const now = new Date().toISOString();
+      if (body.reject) {
+        const why = String(body.reason || '').trim().slice(0, 200);
+        return done({ modifiedReview: { ...mr, pending: false, decision: 'rejected', decidedBy: me.name, decidedAt: now, reason: why }, status: 'flagged', reason: 'change_rejected', prevStatus: p.status }, 'payment_change_rejected', `${mr.from} -> ${mr.to}. ${why}`, 'flagged');
+      }
+      return done({ modifiedReview: { ...mr, pending: false, decision: 'ok', decidedBy: me.name, decidedAt: now } }, 'payment_change_reviewed', `${mr.from} -> ${mr.to}`, 'change_reviewed');
     }
     if (c === 'release' && m === 'POST') {
       if (p.status !== 'flagged') throw new HttpErr(409, 'This payment is not flagged');
