@@ -432,6 +432,17 @@ async function getSettings() {
 const teamView = async me => RANK[me.role] < RANK.manager && (me.teamView === true || (await getSettings()).uploaderView === 'team');
 async function saveSettings(next) { if (await db.get('settings', 'main')) await db.update('settings', 'main', next); else await db.insert('settings', next); }
 
+// Bank credits from uploaded statements that no payment in the app accounts for (open), and ones that were missing when checked but have since been recorded (done).
+function unrecSplit(ps, files, from, to) {
+  const seen = new Set(), live = ps.filter(p => p.status !== 'rejected'), day = d => Math.floor(Date.parse(String(d).slice(0, 10) + 'T00:00:00Z') / 86400000), open = [], done = [];
+  for (const f of files) for (const c of (f.credits || [])) {
+    if ((from && c.date < from) || (to && c.date > to)) continue;
+    const k = c.date + '|' + c.amount + '|' + c.ref; if (seen.has(k)) continue; seen.add(k);
+    const hit = live.some(p => Number(p.amount) === Number(c.amount) && (Math.abs(day(c.date) - day(p.date)) <= 1 || [p.txnId, p.refNo].some(x => x && (c.ref + ' ' + c.desc).toLowerCase().includes(String(x).toLowerCase()))));
+    if (!hit) open.push(c); else if (c.miss) done.push(c);
+  }
+  return { open, done };
+}
 async function notify(to, text, orderCode) { try { await db.insert('notifications', { to, text: String(text).slice(0, 300), orderCode: orderCode || '', read: false }); } catch (e) { /* never block */ } }
 const mine = (n, me) => n.to === 'user:' + me.id || (n.to === 'role:owner' && me.role === 'owner') || (n.to === 'role:manager' && RANK[me.role] >= RANK.manager);
 
@@ -1955,7 +1966,7 @@ async function route(req, res) {
     const unmatchedCredits = rows.filter((r, i) => !used.has(i));
     const debRows = (Array.isArray(body.debits) ? body.debits : []).slice(0, 5000).map(r => ({ date: String(r.date || '').slice(0, 10), amount: r2(r.amount), ref: String(r.ref || '').slice(0, 80), desc: String(r.desc || '').slice(0, 160) })).filter(r => r.date && r.amount > 0);
     const recon = await buildRecon(rows, debRows, acct, from, to, used);
-    try { await db.insert('requests', { kind: 'stmtfile', status: 'stored', accountId: acct ? acct.id : '', from, to, credits: rows.map(r => ({ date: r.date, amount: r.amount, ref: r.ref, desc: r.desc })), debits: debRows, by: me.name, byId: me.id }); } catch (e) { /* the check itself still worked */ }
+    try { await db.insert('requests', { kind: 'stmtfile', status: 'stored', accountId: acct ? acct.id : '', from, to, credits: rows.map((r, i) => ({ date: r.date, amount: r.amount, ref: r.ref, desc: r.desc, miss: !used.has(i) })), debits: debRows, by: me.name, byId: me.id }); } catch (e) { /* the check itself still worked */ }
     await audit(me, 'statement_checked', 'statement', from + ' to ' + to, `${rows.length} credits, ${matched.length} matched, ${flagged.length} flagged, ${unmatchedCredits.length} credits without a payment record`);
     return send(res, 200, { range: { from, to }, credits: rows.length, matched, flagged, untouched: pays.length - sorted.length, unmatchedCredits: unmatchedCredits.slice(0, 200), recon });
   }
@@ -1994,6 +2005,19 @@ async function route(req, res) {
     const nm = {}; sets0.forEach(s => { nm[s.id === 'main' ? 'main' : String(s.id).replace(/^main_/, '')] = (s.business && s.business.name) || s.businessName || ''; });
     const items = reqs0.filter(r => r.kind === 'idea' && r.escalated && r.status === 'with_builder').reverse().slice(0, 20).map(r => ({ id: r.id, business: nm[r.orgId || 'main'] || 'A business', by: r.by, text: String(r.text || '').slice(0, 200) }));
     return send(res, 200, { n: items.length, items });
+  }
+  if (a === 'builder' && b === 'split' && m === 'GET') {
+    const me = await authed(req, url, 'owner');
+    if (!(await isBuilder(me))) throw new HttpErr(403, 'Only the builder can see this');
+    const q = url.searchParams, org = q.get('org') || '', from = (q.get('from') || '').slice(0, 10), to = (q.get('to') || '').slice(0, 10);
+    const [pays0, reqs0] = await Promise.all(['payments', 'requests'].map(t => db.allGlobal(t)));
+    const orgOf = r => r.orgId || 'main';
+    const ps = pays0.filter(p => (!org || orgOf(p) === org) && (!from || String(p.date || '').slice(0, 10) >= from) && (!to || String(p.date || '').slice(0, 10) <= to));
+    const live = ps.filter(p => p.status !== 'rejected'), sum = arr => Math.round(arr.reduce((n, p) => n + (Number(p.amount) || 0), 0) * 100) / 100;
+    const allPs = pays0.filter(p => !org || orgOf(p) === org);
+    const us = unrecSplit(allPs, reqs0.filter(r => r.kind === 'stmtfile' && (!org || orgOf(r) === org)), from, to);
+    const safe = ps.filter(p => (p.modifiedReview && p.modifiedReview.decision === 'sorted') || (p.caught && p.status === 'rejected'));
+    return send(res, 200, { recorded: sum(live), controlled: sum(live.filter(p => VERIFIED.includes(p.status))), byBank: sum(live.filter(p => p.status === 'verified' && p.verifyMethod === 'statement')), atRisk: sum(live.filter(p => p.status === 'flagged')), unrecorded: Math.round(us.open.reduce((n, c) => n + (Number(c.amount) || 0), 0) * 100) / 100, safeguarded: Math.round((sum(safe) + us.done.reduce((n, c) => n + (Number(c.amount) || 0), 0)) * 100) / 100, count: live.length });
   }
   if (a === 'builder' && !b && m === 'GET') {
     const me = await authed(req, url, 'owner');
@@ -2040,12 +2064,14 @@ async function route(req, res) {
         const med = arr => { const s = arr.filter(x => Number.isFinite(x)).sort((p, q) => p - q); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
         const timedP = rd.filter(p => p.readMs > 0), vals = sh.filter(p => p.verifyMethod === 'statement' && p.status === 'verified' && p.stmtMatchMs >= 0);
         const tf = reqs.filter(r => r.kind === 'idea' && orgOf(r) === o && (r.rating === 'up' || r.rating === 'down') && /^After (saving payment|creating order)/.test(r.text || ''));
+        const us = unrecSplit(ps, reqs.filter(r => r.kind === 'stmtfile' && orgOf(r) === o)), unrec = us.open;
         const mt = {
+          unrecAmt: unrec.reduce((n, c) => n + (Number(c.amount) || 0), 0), unrecN: unrec.length, unrecDoneAmt: us.done.reduce((n, c) => n + (Number(c.amount) || 0), 0), unrecDoneN: us.done.length,
           recAmt: ps.filter(p => p.status !== 'rejected').reduce((n, p) => n + (Number(p.amount) || 0), 0),
           ctlAmt: ps.filter(p => VERIFIED.includes(p.status)).reduce((n, p) => n + (Number(p.amount) || 0), 0),
           bankAmt: ps.filter(p => p.status === 'verified' && p.verifyMethod === 'statement').reduce((n, p) => n + (Number(p.amount) || 0), 0),
-          safeAmt: ps.filter(p => (p.modifiedReview && p.modifiedReview.decision === 'sorted') || (p.caught && p.status === 'rejected')).reduce((n, p) => n + (Number(p.amount) || 0), 0),
-          safeN: ps.filter(p => (p.modifiedReview && p.modifiedReview.decision === 'sorted') || (p.caught && p.status === 'rejected')).length,
+          safeAmt: ps.filter(p => (p.modifiedReview && p.modifiedReview.decision === 'sorted') || (p.caught && p.status === 'rejected')).reduce((n, p) => n + (Number(p.amount) || 0), 0) + us.done.reduce((n, c) => n + (Number(c.amount) || 0), 0),
+          safeN: ps.filter(p => (p.modifiedReview && p.modifiedReview.decision === 'sorted') || (p.caught && p.status === 'rejected')).length + us.done.length,
           flagAmt: ps.filter(p => p.status === 'flagged').reduce((n, p) => n + (Number(p.amount) || 0), 0),
           outAmt: reqs.filter(r => r.kind === 'payout' && orgOf(r) === o).reduce((n, r) => n + (Number(r.amount) || 0), 0),
           outProof: reqs.filter(r => r.kind === 'payout' && orgOf(r) === o && (r.txnId || r.refNo || r.imageId || r.mode === 'cash')).length,
