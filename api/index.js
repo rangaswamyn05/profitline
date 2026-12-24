@@ -1589,9 +1589,9 @@ async function route(req, res) {
       if (text.length < 5 && !body.flowImageId && !imageIds.length && !rating) throw new HttpErr(400, 'Write a few words, or upload your flow');
       const flowImageId = body.flowImageId && (await db.get('images', String(body.flowImageId))) ? String(body.flowImageId) : '';
       const kindLabel = ['idea', 'broken', 'confusing', 'praise'].includes(body.label) ? body.label : '';
-      const r = await db.insert('requests', { kind: 'idea', type, label: kindLabel, rating, text, manualSteps: String(body.manualSteps || '').trim().slice(0, 2000), flowImageId, imageIds, by: me.name, byId: me.id, byRole: me.role, status: 'received', reply: '' });
+      const r = await db.insert('requests', { kind: 'idea', type, label: kindLabel, rating, text, manualSteps: String(body.manualSteps || '').trim().slice(0, 2000), flowImageId, imageIds, by: me.name, byId: me.id, byRole: me.role, status: body.escalate ? 'with_builder' : 'received', escalated: !!body.escalate, reply: '' });
       await audit(me, type === 'problem' ? 'business_problem_sent' : 'feedback_sent', 'idea', r.id, text.slice(0, 80));
-      if (kindLabel !== 'praise' && (text.length >= 5 || imageIds.length || flowImageId)) await applyTriage(r);
+      if (!body.escalate && kindLabel !== 'praise' && (text.length >= 5 || imageIds.length || flowImageId)) await applyTriage(r);
       return send(res, 200, { ok: true, id: r.id });
     }
     if (b && c === 'answer' && m === 'POST') {
@@ -1942,6 +1942,14 @@ async function route(req, res) {
     db.setOrg(me.orgId);
     await audit(me, body.active === false ? 'subscription_off' : 'subscription_on', 'billing', org, '');
     return send(res, 200, { ok: true });
+  }
+  if (a === 'builder' && b === 'alerts' && m === 'GET') {
+    const me = await authed(req, url, 'owner');
+    if (!(await isBuilder(me))) return send(res, 200, { n: 0, items: [] });
+    const [reqs0, sets0] = await Promise.all(['requests', 'settings'].map(t => db.allGlobal(t)));
+    const nm = {}; sets0.forEach(s => { nm[s.id === 'main' ? 'main' : String(s.id).replace(/^main_/, '')] = (s.business && s.business.name) || s.businessName || ''; });
+    const items = reqs0.filter(r => r.kind === 'idea' && r.escalated && r.status === 'with_builder').reverse().slice(0, 20).map(r => ({ id: r.id, business: nm[r.orgId || 'main'] || 'A business', by: r.by, text: String(r.text || '').slice(0, 200) }));
+    return send(res, 200, { n: items.length, items });
   }
   if (a === 'builder' && !b && m === 'GET') {
     const me = await authed(req, url, 'owner');
