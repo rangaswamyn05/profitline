@@ -41,7 +41,7 @@ window.addEventListener('hashchange', () => { DROP.cur = null; });
 
 // ---------- the payment capture block (used by New order and Add payment) ----------
 function newPay() {
-  const t = new Date(), p = n => String(n).padStart(2, '0');
+  const t = istNow(), p = n => String(n).padStart(2, '0');
   return { mode: 'upi', imageId: '', preview: '', amount: '', date: '', today: `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}`, time: '', txnId: '', refNo: '', payer: '', payee: '', ocr: '', ocrMsg: '', busy: false };
 }
 function payFields(P) {
@@ -334,7 +334,7 @@ async function viewHome() {
   const coll = r2(open.reduce((a, o) => a + o.collected, 0)), out = r2(open.reduce((a, o) => a + o.outstanding, 0));
   const due = open.filter(o => o.due).sort((a, b) => a.due.date.localeCompare(b.due.date));
   const nodue = open.filter(o => !o.due && o.outstanding > 0);
-  const dfmt = d => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  const dfmt = d => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
   const row = (o, right) => `<div class="tr" style="min-width:320px"><div class="c1"><b>${esc(o.code)}</b><div class="muted" style="font-size:13px">${esc(o.customer)}</div></div>${right}</div>`;
   const t0 = new Date(Date.now() + 19800000).toISOString().slice(0, 10), t1 = new Date(Date.now() + 19800000 + 86400000).toISOString().slice(0, 10), t7 = new Date(Date.now() + 19800000 + 7 * 86400000).toISOString().slice(0, 10);
   const bk = o => o.due.date < t0 ? 'o' : o.due.date === t0 ? 't' : o.due.date === t1 ? 'm' : o.due.date <= t7 ? 'w' : '';
@@ -376,7 +376,7 @@ async function viewMine() {
 async function viewInbox() {
   const { notifications } = await api('GET', 'notifications');
   api('POST', 'notifications/read', {}).then(() => { S.unread = 0; document.querySelectorAll('.nav a[href="#/inbox"] .pill').forEach(p => p.remove()); }).catch(() => { });
-  const rows = notifications.map(n => `<div class="tr" style="min-width:0;align-items:flex-start"><div class="c1" ${n.read ? '' : 'style="font-weight:600"'}>${esc(n.text)}<div class="muted" style="font-size:12px;font-weight:400">${esc(new Date(n.created).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</div></div>${n.orderCode && RANK[S.user.role] >= RANK.manager ? `<a class="btn s" href="#/orders/${encodeURIComponent(n.orderCode)}">Open</a>` : ''}</div>`).join('');
+  const rows = notifications.map(n => `<div class="tr" style="min-width:0;align-items:flex-start"><div class="c1" ${n.read ? '' : 'style="font-weight:600"'}>${esc(n.text)}<div class="muted" style="font-size:12px;font-weight:400">${esc(new Date(n.created).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }))}</div></div>${n.orderCode && RANK[S.user.role] >= RANK.manager ? `<a class="btn s" href="#/orders/${encodeURIComponent(n.orderCode)}">Open</a>` : ''}</div>`).join('');
   return { active: '#/inbox', html: `<div class="head"><div><h1>Inbox</h1><div class="muted">Approvals, changes and alerts that need you.</div></div></div><div class="card">${rows || '<p class="muted">Nothing new.</p>'}</div>` };
 }
 async function loadBadges() {
@@ -501,7 +501,7 @@ async function viewSettings() {
   const { settings: s } = await api('GET', 'settings'); API_CAT = s.connectors.apiCatalog || [];
   const a = s.connectors.api, b = s.business, lm = s.limits;
   let planCard = ''; try {
-    const bd = await api('GET', 'billing'), bl = bd.billing, fd = t => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
+    const bd = await api('GET', 'billing'), bl = bd.billing, fd = t => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
     if (bl) {
       const txt = bl.state === 'subscribed' ? '<b style="color:#067647">Subscribed</b>' + (bl.until ? ' · paid until ' + fd(bl.until) : '') + (bl.autoRenew ? ' · renews every month until you cancel' : '') : bl.state === 'exempt' ? (bl.optional ? 'No plan needed. You can subscribe if you want to.' : 'This business does not need a plan.') : '<b style="color:#B42318">Not subscribed</b>. Subscribe to keep adding and changing things.';
       planCard = `<div class="card" style="margin:12px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h2 style="margin:0 0 2px">Plan and billing</h2><div class="muted">${txt}</div></div>${bl.state === 'exempt' && !bl.optional ? '' : `<a class="btn p" href="#/subscribe">${bl.state === 'subscribed' ? 'Manage plan' : 'Subscribe'}</a>`}</div>`;
@@ -596,7 +596,7 @@ async function viewSettings() {
             limits: { singlePayment: v('l1').replace(/,/g, ''), collectionThreshold: v('l2').replace(/,/g, '') },
             connectors: { api: { fields: [...document.querySelectorAll('[data-apif]')].filter(x => x.checked).map(x => x.dataset.apif), enabled: document.getElementById('ae').checked, url: v('au'), key: v('ak') } } });
           if (sampleId && sampleId !== (s.invoiceStyle && s.invoiceStyle.imageId)) { try { const rd = await api('POST', 'invoice-style', { imageId: sampleId }); if (rd.error) toast(rd.error, true); else if (rd.configured === false) toast('Sample saved. Automatic reading is off, so invoices use the standard layout.'); } catch (ex) { toast(ex.message, true); } }
-          S.savedAt = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); toast('Settings saved'); render();
+          S.savedAt = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' }); toast('Settings saved'); render();
         } catch (ex) { er.textContent = ex.message; }
       });
     } };
@@ -611,7 +611,7 @@ async function viewBox(only) {
   const mgr = RANK[S.user.role] >= RANK.manager;
   const { ideas } = await api('GET', 'ideas');
   S.fixFlow = S.fixFlow || '';
-  const list = ideas.map(i => `<div class="tr" style="min-width:0;display:block;padding:10px 0"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="badge ${i.type === 'problem' ? 'warn' : ''}">${i.type === 'problem' ? 'Business problem' : 'Feedback'}</span>${i.rating ? `<span aria-label="${i.rating === 'up' ? 'Thumbs up' : 'Thumbs down'}" style="font-size:16px">${i.rating === 'up' ? '👍' : '👎'}</span>` : ''}${(() => { const st = { resolved: ['Solved by AI', 'good'], needs_you: ['AI needs your answer', 'warn'], with_builder: ['With the builder', ''] }[i.status] || [i.reply ? 'Answered' : 'Received', i.reply ? 'good' : '']; return `<span class="badge ${st[1]}">${st[0]}</span>`; })()}<span class="muted" style="font-size:12px">${esc(i.by)} · ${esc(new Date(i.created).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }))}</span></div><div style="margin-top:4px">${esc(i.text)}</div>${i.manualSteps ? `<div class="muted" style="font-size:13px">Manual steps: ${esc(i.manualSteps)}</div>` : ''}${i.flowImageId ? `<a href="${imgUrl(i.flowImageId)}" target="_blank" rel="noopener" style="color:var(--acc);font-weight:600;font-size:13px">Your flow</a>` : ''}${shotThumbs(i.imageIds)}${i.reply ? `<div class="note" style="margin-top:6px"><b>${i.status === 'needs_you' ? 'A question for you' : i.status === 'resolved' ? 'Solved' : i.status === 'with_builder' ? 'We have passed this to the builder' : 'Our reply'}:</b> ${esc(i.reply)}</div>` : ''}${i.status === 'needs_you' && i.mine !== false ? `<div style="margin-top:6px"><textarea class="in" rows="2" id="ai_${esc(i.id)}" aria-label="Your answer" placeholder="Your answer"></textarea><button class="btn s p" type="button" data-act="aiAnswer" data-id="${esc(i.id)}" style="margin-top:6px">Send answer</button></div>` : ''}</div>`).join('');
+  const list = ideas.map(i => `<div class="tr" style="min-width:0;display:block;padding:10px 0"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="badge ${i.type === 'problem' ? 'warn' : ''}">${i.type === 'problem' ? 'Business problem' : 'Feedback'}</span>${i.rating ? `<span aria-label="${i.rating === 'up' ? 'Thumbs up' : 'Thumbs down'}" style="font-size:16px">${i.rating === 'up' ? '👍' : '👎'}</span>` : ''}${(() => { const st = { resolved: ['Solved by AI', 'good'], needs_you: ['AI needs your answer', 'warn'], with_builder: ['With the builder', ''] }[i.status] || [i.reply ? 'Answered' : 'Received', i.reply ? 'good' : '']; return `<span class="badge ${st[1]}">${st[0]}</span>`; })()}<span class="muted" style="font-size:12px">${esc(i.by)} · ${esc(new Date(i.created).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }))}</span></div><div style="margin-top:4px">${esc(i.text)}</div>${i.manualSteps ? `<div class="muted" style="font-size:13px">Manual steps: ${esc(i.manualSteps)}</div>` : ''}${i.flowImageId ? `<a href="${imgUrl(i.flowImageId)}" target="_blank" rel="noopener" style="color:var(--acc);font-weight:600;font-size:13px">Your flow</a>` : ''}${shotThumbs(i.imageIds)}${i.reply ? `<div class="note" style="margin-top:6px"><b>${i.status === 'needs_you' ? 'A question for you' : i.status === 'resolved' ? 'Solved' : i.status === 'with_builder' ? 'We have passed this to the builder' : 'Our reply'}:</b> ${esc(i.reply)}</div>` : ''}${i.status === 'needs_you' && i.mine !== false ? `<div style="margin-top:6px"><textarea class="in" rows="2" id="ai_${esc(i.id)}" aria-label="Your answer" placeholder="Your answer"></textarea><button class="btn s p" type="button" data-act="aiAnswer" data-id="${esc(i.id)}" style="margin-top:6px">Send answer</button></div>` : ''}</div>`).join('');
   const fbOnly = mgr && only === 'feedback';
   return { active: fbOnly ? '#/feedback' : '#/box', html: `<div class="fxhead"><h1>${mgr && !fbOnly ? '✨ Fix my business' : '✨ Feedback / Escalate'}</h1><div class="muted">${mgr && !fbOnly ? 'Tell us what slows your business down. We come back with a fix.' : 'Tell us what works, what does not, and what you wish this app did.'}</div></div>
   ${mgr && !fbOnly ? `<div class="card" style="margin-bottom:16px"><h2 style="margin-bottom:4px">Fix my business</h2><div class="muted" style="font-size:13px;margin-bottom:10px">Describe a problem, or upload your current process and point out the manual steps. We look for ways to automate it, add controls and use AI, then reply here.</div>
