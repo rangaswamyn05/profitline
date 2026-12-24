@@ -95,6 +95,9 @@ eq('phone number shown on the screenshot is read', [parseUpi('WhatsApp\n+91 9876
   eq('both numbers: reference number', r.refNo, '411122223333');
   eq('amount, date, time read', [r.amount, r.date, r.time], [500, '2026-11-26', '10:15']);
   eq('only a reference: used for both', [parseUpi('Paid ₹300 Ref No: 733012345678').txnId, parseUpi('Paid ₹300 Ref No: 733012345678').refNo], ['733012345678', '733012345678']);
+  // PhonePe: the rupee sign read as a 7 on the top amount, the second print under "Debited from" is right
+  eq('amount printed twice, sign read as a digit once: the shorter, repeated one wins', parseUpi('Paid to\nBLR Photography\n75,000\nbpgllp@kotak\nDebited from\nXXXXXX5625 5,000\nUTR: 807558524408').amount, 5000);
+  eq('a real 75,000 with nothing to contradict it is kept (and flagged)', [parseUpi('Paid to\nVinay\n75,000\nUTR 123456789012').amount, parseUpi('Paid to\nVinay\n75,000\nUTR 123456789012').amountUnsure], [75000, true]);
 }
 console.log(bad ? bad + ' FAILED' : 'ALL PARSER TESTS PASSED');
 process.exit(bad ? 1 : 0);

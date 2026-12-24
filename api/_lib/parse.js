@@ -134,6 +134,12 @@ function parseUpi(raw) {
 
   const amts = findAmounts(text);
   if (amts.length) out.amount = amts[0];
+  // The same amount is often printed twice (at the top and again under "Debited from"). If the rupee sign was read as a digit once ("75,000") and the other print is right ("5,000"), the shorter number that is the tail of the longer one is the real amount.
+  if (amts.length && amts.unsure) {
+    const toks = (text.match(/(?<![\d,.])\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?(?![\d,])/g) || []).map(toNum).filter(n => n > 0);
+    const X = amts[0], sx = String(X), tail = toks.filter(y => y !== X && String(y).length === sx.length - 1 && sx.endsWith(String(y)) && /^[27]/.test(sx));
+    if (tail.length) { const Y = tail[0]; if (toks.filter(t => t === Y).length >= toks.filter(t => t === X).length) { amts.length = 0; amts.push(Y); amts.unsure = false; out.amount = Y; } }
+  }
   if (amts.length && amts.unsure) { out.amountUnsure = true; const st = String(out.amount); if (st.length > 1 && /[27]/.test(st[0]) && Number(st.slice(1)) > 0) out.altAmount = Number(st.slice(1)); }
   out.candidates = [...new Set(amts)].slice(0, 5);
   { const pm = /(?:^|[^\d])(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5})(?!\d)/.exec(text.replace(/\S*@\S*/g, ' ').replace(/XXXX\d+/gi, '')); if (pm) out.phone = pm[1].replace(/\D/g, ''); }
