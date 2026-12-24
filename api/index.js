@@ -1990,7 +1990,9 @@ async function route(req, res) {
     const usedOrgs = orgs.filter(o => orders.some(x => orgOf(x) === o) && live.some(p => orgOf(p) === o));
     const vh = autoV.filter(p => p.stmtMatchMs >= 0).map(p => p.stmtMatchMs / 1000);
     const editN = real.reduce((n, p) => n + (p.edited || []).length, 0);
+    const txnFb = reqs.filter(r => r.kind === 'idea' && (r.rating === 'up' || r.rating === 'down') && /^After (saving payment|creating order)/.test(r.text || ''));
     const score = {
+      txnUps: txnFb.filter(r => r.rating === 'up').length, txnDowns: txnFb.filter(r => r.rating === 'down').length,
       onboarded: orgs.length, used: usedOrgs.length, payments: live.length, screenshotPayments: shot.length, autoValidated: autoV.length,
       autoPct: shot.length ? Math.round(autoV.length * 1000 / shot.length) / 10 : null,
       fieldAccuracyPct: real.length ? Math.round((1 - editN / (real.length * 6)) * 1000) / 10 : null,
