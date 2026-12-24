@@ -535,7 +535,9 @@ async function viewPayouts() {
       pz.addEventListener('click', () => pi.click()); pi.addEventListener('change', readIt);
       ['dragenter', 'dragover'].forEach(n => pz.addEventListener(n, e => { e.preventDefault(); pz.style.background = '#EAF6F3'; }));
       ['dragleave', 'drop'].forEach(n => pz.addEventListener(n, e => { e.preventDefault(); pz.style.background = '#F8FAFC'; }));
-      pz.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f && /^image\//.test(f.type)) { const dt = new DataTransfer(); dt.items.add(f); pi.files = dt.files; readIt(); } });
+      const takeFile = f => { if (!f) return; if (f.type && !/^image\//.test(f.type)) { document.getElementById('poerr').textContent = 'That is not an image. Please drop a screenshot or photo.'; return; } try { const dt = new DataTransfer(); dt.items.add(f); pi.files = dt.files; } catch (x) { return; } readIt(); };
+      pz.addEventListener('drop', e => { e.stopPropagation(); takeFile(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]); });
+      DROP.cur = takeFile;
       document.getElementById('pof').addEventListener('submit', async e => {
         e.preventDefault(); const er = document.getElementById('poerr'); er.textContent = '';
         try {
