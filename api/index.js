@@ -1995,7 +1995,9 @@ async function route(req, res) {
         const timedP = rd.filter(p => p.readMs > 0), vals = sh.filter(p => p.verifyMethod === 'statement' && p.status === 'verified' && p.stmtMatchMs >= 0);
         const tf = reqs.filter(r => r.kind === 'idea' && orgOf(r) === o && (r.rating === 'up' || r.rating === 'down') && /^After (saving payment|creating order)/.test(r.text || ''));
         const mt = {
-          payments: ps.filter(p => p.status !== 'rejected').length, cash: ps.filter(p => p.status !== 'rejected' && p.mode === 'cash').length, shots: sh.length, read: rd.length,
+          receipts: ps.filter(p => p.status !== 'rejected').length, paymentsOut: reqs.filter(r => r.kind === 'payout' && orgOf(r) === o).length,
+          transactions: ps.filter(p => p.status !== 'rejected').length + reqs.filter(r => r.kind === 'payout' && orgOf(r) === o).length,
+          cash: ps.filter(p => p.status !== 'rejected' && p.mode === 'cash').length + reqs.filter(r => r.kind === 'payout' && orgOf(r) === o && r.mode === 'cash').length, shots: sh.length, read: rd.length,
           readSec: timedP.length ? Math.round(med(timedP.map(p => p.readMs)) / 100) / 10 : null,
           fullyCorrectPct: rd.length ? Math.round(rd.filter(p => !(p.edited || []).length).length * 1000 / rd.length) / 10 : null,
           validated: av, validatedPct: sh.length ? Math.round(av * 1000 / sh.length) / 10 : null,
