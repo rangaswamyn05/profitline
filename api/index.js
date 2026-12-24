@@ -1988,7 +1988,21 @@ async function route(req, res) {
         const sh = ps.filter(p => p.status !== 'rejected' && p.mode !== 'cash'), rd = sh.filter(p => p.imageId), ed = rd.reduce((n, p) => n + (p.edited || []).length, 0), av = sh.filter(p => p.verifyMethod === 'statement' && p.status === 'verified').length;
         const acc = rd.length ? Math.round((1 - ed / (rd.length * 6)) * 1000) / 10 : null, auto = sh.length ? Math.round(av * 1000 / sh.length) / 10 : null;
         const level = sh.length < 5 || acc === null ? 'none' : acc >= 90 && auto >= 70 ? 'good' : acc >= 75 && auto >= 40 ? 'ok' : 'low';
-        return { accuracy: acc, autoPct: auto, shots: sh.length, level };
+        const med = arr => { const s = arr.filter(x => Number.isFinite(x)).sort((p, q) => p - q); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
+        const timedP = rd.filter(p => p.readMs > 0), vals = sh.filter(p => p.verifyMethod === 'statement' && p.status === 'verified' && p.stmtMatchMs >= 0);
+        const tf = reqs.filter(r => r.kind === 'idea' && orgOf(r) === o && (r.rating === 'up' || r.rating === 'down') && /^After (saving payment|creating order)/.test(r.text || ''));
+        const mt = {
+          payments: ps.filter(p => p.status !== 'rejected').length, cash: ps.filter(p => p.status !== 'rejected' && p.mode === 'cash').length, shots: sh.length, read: rd.length,
+          readSec: timedP.length ? Math.round(med(timedP.map(p => p.readMs)) / 100) / 10 : null,
+          fullyCorrectPct: rd.length ? Math.round(rd.filter(p => !(p.edited || []).length).length * 1000 / rd.length) / 10 : null,
+          validated: av, validatedPct: sh.length ? Math.round(av * 1000 / sh.length) / 10 : null,
+          validateSec: vals.length ? Math.round(med(vals.map(p => p.stmtMatchMs / 1000)) * 10) / 10 : null,
+          ups: tf.filter(r => r.rating === 'up').length, downs: tf.filter(r => r.rating === 'down').length,
+          escalated: reqs.filter(r => r.kind === 'idea' && orgOf(r) === o && r.escalated && r.status === 'with_builder').length,
+          escalatedAll: reqs.filter(r => r.kind === 'idea' && orgOf(r) === o && r.escalated).length,
+          corrected: rd.filter(p => (p.edited || []).length).length, correctedPct: rd.length ? Math.round(rd.filter(p => (p.edited || []).length).length * 1000 / rd.length) / 10 : null, fieldFixes: ed,
+        };
+        return { accuracy: acc, autoPct: auto, shots: sh.length, level, mt };
       })() };
     });
     const real = pays.filter(p => p.imageId && p.mode !== 'cash'), timed = real.filter(p => p.readMs > 0);
