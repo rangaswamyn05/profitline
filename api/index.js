@@ -2059,7 +2059,7 @@ async function route(req, res) {
       const loginInfo = { owner: ow.name || '', ownerUser: ow.username || '', lastLogin: lg[0] ? lg[0].at : '', lastLoginBy: lg[0] ? (lg[0].by || '') : '', logins: lg.length };
       return { org: o, sub, ...loginInfo, name: nameOf[o] || '(no name)', kind: b.kind || '', industry: b.industry || '', team: us.length, orders: orders.filter(x => orgOf(x) === o).length, payments: ps.length, signedUp: (us.find(u => u.role === 'owner') || us[0] || {}).created || '', lastActive: last, feedback: reqs.filter(r => r.kind === 'idea' && orgOf(r) === o).length, ...(() => {
         const sh = ps.filter(p => p.status !== 'rejected' && p.mode !== 'cash'), rd = sh.filter(p => p.imageId), ed = rd.reduce((n, p) => n + (p.edited || []).length, 0), av = sh.filter(p => p.verifyMethod === 'statement' && p.status === 'verified').length;
-        const acc = rd.length ? Math.round((1 - ed / (rd.length * 6)) * 1000) / 10 : null, auto = sh.length ? Math.round(av * 1000 / sh.length) / 10 : null;
+        const acc = rd.length ? Math.round((1 - ed / (rd.length * 7)) * 1000) / 10 : null, auto = sh.length ? Math.round(av * 1000 / sh.length) / 10 : null;
         const level = sh.length < 5 || acc === null ? 'none' : acc >= 90 && auto >= 70 ? 'good' : acc >= 75 ? 'ok' : 'low';
         const med = arr => { const s = arr.filter(x => Number.isFinite(x)).sort((p, q) => p - q); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
         const timedP = rd.filter(p => p.readMs > 0), vals = sh.filter(p => p.verifyMethod === 'statement' && p.status === 'verified' && p.stmtMatchMs >= 0);
@@ -2110,7 +2110,7 @@ async function route(req, res) {
       txnUps: txnFb.filter(r => r.rating === 'up').length, txnDowns: txnFb.filter(r => r.rating === 'down').length,
       onboarded: orgs.length, used: usedOrgs.length, payments: live.length, screenshotPayments: shot.length, autoValidated: autoV.length,
       autoPct: shot.length ? Math.round(autoV.length * 1000 / shot.length) / 10 : null,
-      fieldAccuracyPct: real.length ? Math.round((1 - editN / (real.length * 6)) * 1000) / 10 : null,
+      fieldAccuracyPct: real.length ? Math.round((1 - editN / (real.length * 7)) * 1000) / 10 : null,
       fullyCorrectPct: real.length ? Math.round(real.filter(p => !(p.edited || []).length).length * 1000 / real.length) / 10 : null,
       medianValidateSec: vh.length ? Math.round(median(vh.map(h => h + 0.0001)) * 10) / 10 : null, validateN: vh.length,
     };
@@ -2118,7 +2118,7 @@ async function route(req, res) {
       score, screenshots: real.length, timed: timed.length, medianReadSec: Math.round(median(timed.map(p => p.readMs)) / 100) / 10,
       readsConfident: real.filter(p => p.ocr === 'high').length, readsLow: real.filter(p => p.ocr === 'low').length,
       editedPct: pct(real.filter(p => (p.edited || []).length).length, real.length), amountConfirmPct: pct(real.filter(p => p.amtConfirm).length, real.length),
-      fieldEdits: ['amount', 'date', 'txnId', 'refNo', 'payer', 'payee'].map(f => ({ field: f, n: real.filter(p => (p.edited || []).includes(f)).length })),
+      fieldEdits: ['amount', 'date', 'time', 'txnId', 'refNo', 'payer', 'payee'].map(f => ({ field: f, n: real.filter(p => (p.edited || []).includes(f)).length })),
       statementChecked: judged.length, statementMatched: judged.filter(p => p.verifyMethod === 'statement').length, statementMatchPct: pct(judged.filter(p => p.verifyMethod === 'statement').length, judged.length),
     };
     const fb = reqs.filter(r => r.kind === 'idea').reverse().map(r => ({ id: r.id, business: nameOf[orgOf(r)] || '(no name)', by: r.by, role: r.byRole || '', type: r.type, label: r.label || '', rating: r.rating || '', flowImageId: r.flowImageId || '', text: r.text, manualSteps: r.manualSteps || '', imageIds: r.imageIds || [], reply: r.reply || '', aiSummary: r.aiSummary || '', aiAt: r.aiAt || '', fixNote: r.fixNote || '', fixedAt: r.fixedAt || '', created: r.created, status: r.status }));
