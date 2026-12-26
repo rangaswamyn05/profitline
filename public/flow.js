@@ -61,11 +61,10 @@ function missingFields(P) {
   if (!(Number(String(P.amount).replace(/,/g, '')) > 0)) m.push(['amount', 'Amount']);
   if (!String(P.date || '').trim()) m.push(['date', 'Date']);
   if (!has(P.time)) m.push(['time', 'Time']);
-  if (!has(P.txnId)) m.push(['txnId', 'Transaction ID']);
-  if (!has(P.refNo)) m.push(['refNo', 'Reference number']);
+  if (!has(P.txnId) && !has(P.refNo)) m.push(['txnId', 'Transaction ID or reference number'], ['refNo', '']); // either one is enough
   return m;
 }
-const missBox = P => { const m = missingFields(P); return m.length ? `<div class="note warn" style="margin:-4px 0 12px"><b>Not found on the screenshot: ${m.map(x => x[1]).join(', ')}.</b> Please type ${m.length > 1 ? 'them' : 'it'} in below.</div>` : ''; };
+const missBox = P => { const m = missingFields(P).filter(x => x[1]); return m.length ? `<div class="note warn" style="margin:-4px 0 12px"><b>Not found on the screenshot: ${m.map(x => x[1]).join(', ')}.</b> Use a screenshot that shows ${m.length > 1 ? 'them' : 'it'}, or type ${m.length > 1 ? 'them' : 'it'} in below.</div>` : ''; };
 const missStyle = (P, k) => missingFields(P).some(x => x[0] === k) ? 'border:2px solid #C62828;background:#FFF5F5' : '';
 function wirePay(P, redraw) {
   document.querySelectorAll('[data-p]').forEach(el => el.addEventListener('input', () => { P[el.dataset.p] = el.value; if (el.dataset.p === 'amount') P.amtOk = true; if (el.dataset.p === 'date') P.dateTyped = true; if (el.dataset.p === 'txnId') { el.style.border = el.value.trim() ? '' : '2px solid #C62828'; el.style.background = el.value.trim() ? '' : '#FFF5F5'; } }));
@@ -140,7 +139,7 @@ function payCheck(P) {
   if (!(Number(String(P.amount).replace(/,/g, '')) > 0)) return 'Enter the amount.';
     if (P.mode !== 'cash' && !P.imageId) return 'Add the payment screenshot.';
   if ((P.mode === 'upi' || P.mode === 'transfer') && !String(P.date || '').trim()) return 'Enter the payment date. It was not found on the screenshot.';
-  if (P.mode !== 'cash' && !String(P.txnId).trim() && !(String(P.refNo || '').trim() && P.mode !== 'cheque' && P.mode !== 'card')) return (P.mode === 'cheque' ? 'No cheque number. Type it from the photo, or use a photo that shows it.' : P.mode === 'card' ? 'No payment ID. Type it from the receipt, or use a screenshot that shows it.' : 'Enter the Transaction ID or the Reference number (one of the two). Type it from the screenshot.');
+  if (P.mode !== 'cash' && !String(P.txnId).trim() && !(String(P.refNo || '').trim() && P.mode !== 'cheque' && P.mode !== 'card')) return (P.mode === 'cheque' ? 'No cheque number. Type it from the photo, or use a photo that shows it.' : P.mode === 'card' ? 'No payment ID. Type it from the receipt, or use a screenshot that shows it.' : 'Needs a Transaction ID or a Reference number (one of the two). Use a screenshot that shows one, or type it in.');
   return '';
 }
 const payBody = P => ({ mode: P.mode, amount: String(P.amount).replace(/,/g, ''), date: (P.date || P.today) + (P.date && P.time ? 'T' + P.time : ''), txnId: P.txnId, refNo: P.refNo || '', payer: P.payer, payee: P.payee, imageId: P.imageId, ocr: P.ocr, readMs: P.readMs || 0, uploadMs: P.t0 ? Date.now() - P.t0 : 0, amtConfirm: !!P.amtConfirm, edited: P.read ? ['amount', 'date', 'time', 'txnId', 'refNo', 'payer', 'payee'].filter(f => String(f === 'amount' ? String(P.amount).replace(/,/g, '') : P[f] || '').trim() !== String(P.read[f] || '').replace(/,/g, '').trim()) : [] });
