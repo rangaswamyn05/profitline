@@ -142,7 +142,7 @@ function payCheck(P) {
   if (P.mode !== 'cash' && !String(P.txnId).trim() && !(String(P.refNo || '').trim() && P.mode !== 'cheque' && P.mode !== 'card')) return (P.mode === 'cheque' ? 'No cheque number. Type it from the photo, or use a photo that shows it.' : P.mode === 'card' ? 'No payment ID. Type it from the receipt, or use a screenshot that shows it.' : 'Needs a Transaction ID or a Reference number (one of the two). Use a screenshot that shows one, or type it in.');
   return '';
 }
-const payBody = P => ({ mode: P.mode, amount: String(P.amount).replace(/,/g, ''), date: (P.date || P.today) + (P.date && P.time ? 'T' + P.time : ''), txnId: P.txnId, refNo: P.refNo || '', payer: P.payer, payee: P.payee, imageId: P.imageId, ocr: P.ocr, readMs: P.readMs || 0, uploadMs: P.t0 ? Date.now() - P.t0 : 0, amtConfirm: !!P.amtConfirm, edited: P.read ? ['amount', 'date', 'time', 'txnId', 'refNo', 'payer', 'payee'].filter(f => String(f === 'amount' ? String(P.amount).replace(/,/g, '') : P[f] || '').trim() !== String(P.read[f] || '').replace(/,/g, '').trim()) : [] });
+const payBody = P => ({ mode: P.mode, amount: String(P.amount).replace(/,/g, ''), date: (P.date || P.today) + (P.date && P.time ? 'T' + P.time : ''), txnId: P.txnId, refNo: P.refNo || '', payer: P.payer, payee: P.payee, imageId: P.imageId, ocr: P.ocr, readMs: P.readMs || 0, uploadMs: P.t0 ? Date.now() - P.t0 : 0, amtConfirm: !!P.amtConfirm, readOrig: P.read || undefined, edited: P.read ? ['amount', 'date', 'time', 'txnId', 'refNo', 'payer', 'payee'].filter(f => String(f === 'amount' ? String(P.amount).replace(/,/g, '') : P[f] || '').trim() !== String(P.read[f] || '').replace(/,/g, '').trim()) : [] });
 
 // ---------- Add payment (sales) ----------
 function viewAdd() {

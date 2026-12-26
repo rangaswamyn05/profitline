@@ -537,7 +537,17 @@ async function addPayment(me, order, body, opts = {}) {
   if (order.total && already + amount > order.total + 0.005) { status = 'flagged'; reason = 'overpayment'; notices.push('This is more than the order total. A manager will review it.'); }
   const th = Number(settings.limits.collectionThreshold) || 0;
   if (th > 0 && already + amount > th) notices.push('Please talk to your manager or owner first. This entry is saved and flagged for them.');
+  // Someone changed a value the screenshot reader had filled in: keep the original beside the new one, flag it, and send it to a manager.
+  let modRev = null, prevSt = '';
+  { const orig = body.readOrig && typeof body.readOrig === 'object' ? body.readOrig : null;
+    const ch = orig && mode !== 'cash' && Array.isArray(body.edited) ? body.edited.filter(f => ['amount', 'date', 'time', 'txnId', 'refNo'].includes(f) && String(orig[f] || '').trim()) : [];
+    if (ch.length) {
+      const nv = { amount, date: String(date).slice(0, 10), time: String(date).slice(11, 16), txnId, refNo };
+      modRev = { pending: true, by: me.name, byId: me.id, at: new Date().toISOString(), what: ch.join(', '), from: ch.map(f => f + ' ' + String(orig[f]).slice(0, 40)).join(', '), to: ch.map(f => f + ' ' + String(nv[f]).slice(0, 40)).join(', ') };
+      if (status !== 'flagged') { prevSt = status; status = 'flagged'; reason = 'edited'; }
+    } }
   const p = await db.insert('payments', {
+    ...(modRev ? { modifiedReview: modRev, ...(prevSt ? { prevStatus: prevSt } : {}) } : {}),
     orderCode: order.code, mode, amount, date, txnId, refNo, seq, seqReason, payer: String(body.payer || '').trim().slice(0, 80), payee: String(body.payee || '').trim().slice(0, 80),
     imageId: body.imageId || '', note: String(body.note || '').slice(0, 200), status, reason, approval,
     createdBy: me.id, createdByName: me.name, ocr: body.ocr ? String(body.ocr).slice(0, 20) : '',
@@ -551,7 +561,8 @@ async function addPayment(me, order, body, opts = {}) {
   await audit(me, 'payment_added', 'payment', p.id, `${order.code} #${seq} ${mode} ${amount} ${status}${seqReason ? '. Out of order: ' + seqReason : ''}`);
   if (unusual && me.role !== 'owner') await notify('role:manager', `${me.name} entered an unusual payment of ${inr(amount)} on ${order.code}: ${unusual}. Please review it.`, order.code);
   if (approval === 'pending_owner') await notify('role:owner', `${me.name} entered ${inr(amount)} (${mode}) on ${order.code}. It needs your approval.`, order.code);
-  if (status === 'flagged') await notify('role:manager', `${order.code}: ${inr(amount)} is more than the order total. Please review.`, order.code);
+  if (status === 'flagged' && !modRev) await notify('role:manager', `${order.code}: ${inr(amount)} is more than the order total. Please review.`, order.code);
+  if (modRev) await notify('role:manager', `${order.code}: ${me.name} changed a value the screenshot reader found (${modRev.from} to ${modRev.to}). Please review it.`, order.code);
   if (th > 0 && already + amount > th) await notify('role:manager', `${order.code}: collections passed ${inr(th)} (${inr(already + amount)}). Entered by ${me.name}.`, order.code);
   if (!opts.first) await runConnectors('created', p, order, me);
   return { p, notice: notices.join(' '), notices };
