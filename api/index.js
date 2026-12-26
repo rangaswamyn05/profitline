@@ -1133,7 +1133,11 @@ async function route(req, res) {
     }
     if (b && m === 'GET') {
       const me = await authed(req, url, 'uploader');
-      const img = await db.get('images', b);
+      let img = await db.get('images', b);
+      if (!img && await isBuilder(me)) { // the builder sees screenshots that other businesses attached to feedback or payments
+        const owner = [...await db.allGlobal('requests'), ...await db.allGlobal('payments')].find(r => r.imageId === b || r.flowImageId === b || (Array.isArray(r.imageIds) && r.imageIds.includes(b))), keep = db.curOrg();
+        if (owner) { db.setOrg(owner.orgId || 'main'); try { img = await db.get('images', b); } finally { db.setOrg(keep); } }
+      }
       if (!img || (RANK[me.role] < RANK.manager && img.createdBy !== me.id)) throw new HttpErr(404, 'Not found');
       const mt = /^data:((?:image\/[a-z]+)|application\/pdf);base64,(.*)$/.exec(img.dataUrl);
       if (mt[1] === 'application/pdf') { res.setHeader('Content-Security-Policy', 'sandbox'); res.setHeader('X-Content-Type-Options', 'nosniff'); }
