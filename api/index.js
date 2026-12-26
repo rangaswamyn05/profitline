@@ -1874,6 +1874,8 @@ async function route(req, res) {
       newPayments: inMonth.length,
       newOrdersValue: r2(orders.filter(o => o.status !== 'rejected' && (month === 'all' || String(o.created || '').startsWith(month))).reduce((a, o) => a + (o.total || 0), 0)),
       newPaymentsValue: r2(inMonth.reduce((a, p) => a + p.amount, 0)),
+      newPayoutsValue: r2((await db.all('requests')).filter(r => r.kind === 'payout' && r.status !== 'rejected' && (month === 'all' || String(r.date || '').startsWith(month))).reduce((a, r) => a + (Number(r.amount) || 0), 0)),
+      newPayouts: (await db.all('requests')).filter(r => r.kind === 'payout' && r.status !== 'rejected' && (month === 'all' || String(r.date || '').startsWith(month))).length,
       teamViewRequests: (await db.all('requests')).filter(r => r.kind === 'team_view' && r.status === 'pending').map(r => ({ id: r.id, by: r.by, note: r.comment || '' })),
       byPerson: (() => { const per = {}, get = (id, nm) => per[id || nm || '?'] || (per[id || nm || '?'] = { name: nm || 'Unknown', orders: 0, payments: 0, value: 0 }); for (const o of orders) if (o.status !== 'rejected' && (month === 'all' || String(o.created || '').startsWith(month))) get(o.createdById, o.createdBy).orders++; for (const p of inMonth) { const x = get(p.createdBy, p.createdByName); x.payments++; x.value = r2(x.value + p.amount); } return Object.values(per).sort((a, b) => b.value - a.value || b.orders - a.orders); })(),
       received: r2(cnt.reduce((s, p) => s + p.amount, 0)),
