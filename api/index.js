@@ -2060,7 +2060,7 @@ async function route(req, res) {
       return { org: o, sub, ...loginInfo, name: nameOf[o] || '(no name)', kind: b.kind || '', industry: b.industry || '', team: us.length, orders: orders.filter(x => orgOf(x) === o).length, payments: ps.length, signedUp: (us.find(u => u.role === 'owner') || us[0] || {}).created || '', lastActive: last, feedback: reqs.filter(r => r.kind === 'idea' && orgOf(r) === o).length, ...(() => {
         const sh = ps.filter(p => p.status !== 'rejected' && p.mode !== 'cash'), rd = sh.filter(p => p.imageId), ed = rd.reduce((n, p) => n + (p.edited || []).length, 0), av = sh.filter(p => p.verifyMethod === 'statement' && p.status === 'verified').length;
         const acc = rd.length ? Math.round((1 - ed / (rd.length * 6)) * 1000) / 10 : null, auto = sh.length ? Math.round(av * 1000 / sh.length) / 10 : null;
-        const level = sh.length < 5 || acc === null ? 'none' : acc >= 90 && auto >= 70 ? 'good' : acc >= 75 && auto >= 40 ? 'ok' : 'low';
+        const level = sh.length < 5 || acc === null ? 'none' : acc >= 90 && auto >= 70 ? 'good' : acc >= 75 ? 'ok' : 'low';
         const med = arr => { const s = arr.filter(x => Number.isFinite(x)).sort((p, q) => p - q); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
         const timedP = rd.filter(p => p.readMs > 0), vals = sh.filter(p => p.verifyMethod === 'statement' && p.status === 'verified' && p.stmtMatchMs >= 0);
         const tf = reqs.filter(r => r.kind === 'idea' && orgOf(r) === o && (r.rating === 'up' || r.rating === 'down') && /^After (saving payment|creating order)/.test(r.text || ''));
