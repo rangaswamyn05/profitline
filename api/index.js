@@ -1999,6 +1999,26 @@ async function route(req, res) {
     db.setOrg(org); await saveSettings({ excludedFromBuilder: !!body.exclude }); db.setOrg(me.orgId);
     return send(res, 200, { ok: true });
   }
+  if (a === 'builder' && b === 'feedback' && m === 'POST') {
+    const me = await authed(req, url, 'owner');
+    if (!(await isBuilder(me))) throw new HttpErr(403, 'Only the builder can do this');
+    const body = await readBody(req), id = String(body.id || ''), text = String(body.text || '').trim().slice(0, 1500);
+    const r = (await db.allGlobal('requests')).find(x => x.id === id && x.kind === 'idea');
+    if (!r) throw new HttpErr(404, 'Not found');
+    const org = r.orgId || 'main';
+    db.setOrg(org);
+    try {
+      if (body.action === 'reply') {
+        if (text.length < 2) throw new HttpErr(400, 'Write your reply first');
+        await db.update('requests', r.id, { status: 'needs_you', reply: text, thread: [...(r.thread || []), { from: 'builder', text, at: new Date().toISOString() }] });
+        if (r.byId) await notify('user:' + r.byId, 'The builder replied to your note. Open Feedback to answer.', '');
+      } else {
+        await db.update('requests', r.id, { status: 'resolved', fixNote: text || 'Looked at and sorted.', fixedAt: new Date().toISOString() });
+        if (r.byId) await notify('user:' + r.byId, 'Your note was reviewed and sorted by the builder.', '');
+      }
+    } finally { db.setOrg(me.orgId); }
+    return send(res, 200, { ok: true });
+  }
   if (a === 'builder' && b === 'subscription' && m === 'POST') {
     const me = await authed(req, url, 'owner');
     if (!(await isBuilder(me))) throw new HttpErr(403, 'Only the builder can do this');
