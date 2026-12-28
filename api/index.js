@@ -1855,7 +1855,7 @@ async function route(req, res) {
     const month = /^\d{4}-\d{2}(-\d{2})?$/.test(rawP) || /^\d{4}$/.test(rawP) || rawP === 'all' ? rawP : new Date().toISOString().slice(0, 7);
     const orders = await db.all('orders');
     const pays = await db.all('payments');
-    const seenCodes = new Set(), newOrd = orders.filter(o => { if (o.status === 'rejected' || !(month === 'all' || String(o.created || '').startsWith(month))) return false; const k = String(o.code || o.id).trim().toLowerCase(); if (seenCodes.has(k)) return false; seenCodes.add(k); return true; });
+    const seenCodes = new Set(), newOrd = orders.filter(o => { if (o.status === 'rejected' || !(month === 'all' || String(o.created || '').startsWith(month))) return false; const k = 'c:' + String(o.code || o.id).toLowerCase().replace(/[^a-z0-9]/g, ''), ph = String(o.phone || '').replace(/\D/g, '').slice(-10), k2 = ph ? 'p:' + ph + ':' + (o.total || 0) + ':' + String(o.customer || '').trim().toLowerCase() : ''; if (seenCodes.has(k) || (k2 && seenCodes.has(k2))) return false; seenCodes.add(k); if (k2) seenCodes.add(k2); return true; });
     const views = orders.map(o => orderView(o, pays));
     const open = views.filter(o => o.status === 'open');
     const acctSel = url.searchParams.get('account') || 'all';
