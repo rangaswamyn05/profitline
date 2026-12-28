@@ -68,6 +68,8 @@ function parseDate(text) {
 
 function findAmounts(text) {
   const out = [];
+  // PhonePe prints 88,000 as "88.000" (a dot as the thousands mark): read it as 88,000 whatever the rupee sign was read as
+  text = String(text).replace(/(?<![\d.,])(\d{1,3})\.(\d{3})(?![\d])/g, '$1,$2');
   // the thousands comma is sometimes read as a dot or a space ("88.000", "88 000"): that is 88,000, not 88
   const re = /(?:₹|\u20B9|Rs\.?|INR)\s*([0-9]{1,3}(?:[ .][0-9]{3})+(?![0-9])|[0-9][0-9,]*(?:\.\d{1,2})?)/gi;
   let m;
