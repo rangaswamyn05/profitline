@@ -68,9 +68,10 @@ function parseDate(text) {
 
 function findAmounts(text) {
   const out = [];
-  const re = /(?:₹|\u20B9|Rs\.?|INR)\s*([0-9][0-9,]*(?:\.\d{1,2})?)/gi;
+  // the thousands comma is sometimes read as a dot or a space ("88.000", "88 000"): that is 88,000, not 88
+  const re = /(?:₹|\u20B9|Rs\.?|INR)\s*([0-9]{1,3}(?:[ .][0-9]{3})+(?![0-9])|[0-9][0-9,]*(?:\.\d{1,2})?)/gi;
   let m;
-  while ((m = re.exec(text))) { const n = toNum(m[1]); if (n > 0) out.push(n); }
+  while ((m = re.exec(text))) { const n = toNum(/^[0-9]{1,3}(?:[ .][0-9]{3})+$/.test(m[1]) ? m[1].replace(/[ .]/g, '') : m[1]); if (n > 0) out.push(n); }
   if (out.length) return out;
   out.unsure = true; // no rupee sign found: the number may carry a misread sign (₹5,000 read as 25,000)
   { const pm = /\bPaid\s+([0-9][0-9,]*(?:\.\d{1,2})?)(?![0-9,.])(?![ \t]*(?:to|at|via|on)\b)/i.exec(text); if (pm && toNum(pm[1]) > 0) { out.push(toNum(pm[1])); return out; } }
