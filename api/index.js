@@ -1855,6 +1855,7 @@ async function route(req, res) {
     const month = /^\d{4}-\d{2}(-\d{2})?$/.test(rawP) || /^\d{4}$/.test(rawP) || rawP === 'all' ? rawP : new Date().toISOString().slice(0, 7);
     const orders = await db.all('orders');
     const pays = await db.all('payments');
+    const seenCodes = new Set(), newOrd = orders.filter(o => { if (o.status === 'rejected' || !(month === 'all' || String(o.created || '').startsWith(month))) return false; const k = String(o.code || o.id).trim().toLowerCase(); if (seenCodes.has(k)) return false; seenCodes.add(k); return true; });
     const views = orders.map(o => orderView(o, pays));
     const open = views.filter(o => o.status === 'open');
     const acctSel = url.searchParams.get('account') || 'all';
@@ -1870,13 +1871,13 @@ async function route(req, res) {
       pendingOrders: views.filter(o => o.status === 'pending').length,
       openOrders: open.length, closedOrders: views.length - open.length,
       awaiting: r2(live.filter(p => UNVERIFIED.includes(p.status) && p.mode !== 'cash').reduce((s, p) => s + p.amount, 0)),
-      newOrders: orders.filter(o => o.status !== 'rejected' && (month === 'all' || String(o.created || '').startsWith(month))).length,
+      newOrders: newOrd.length,
       newPayments: inMonth.length,
-      newOrdersValue: r2(orders.filter(o => o.status !== 'rejected' && (month === 'all' || String(o.created || '').startsWith(month))).reduce((a, o) => a + (o.total || 0), 0)),
+      newOrdersValue: r2(newOrd.reduce((a, o) => a + (o.total || 0), 0)),
       newPaymentsValue: r2(inMonth.reduce((a, p) => a + p.amount, 0)),
       newPayoutsValue: r2((await db.all('requests')).filter(r => r.kind === 'payout' && r.status !== 'rejected' && (month === 'all' || String(r.date || '').startsWith(month))).reduce((a, r) => a + (Number(r.amount) || 0), 0)),
       teamViewRequests: (await db.all('requests')).filter(r => r.kind === 'team_view' && r.status === 'pending').map(r => ({ id: r.id, by: r.by, note: r.comment || '' })),
-      byPerson: await (async () => { const per = {}, get = (id, nm) => per[id || nm || '?'] || (per[id || nm || '?'] = { name: nm || 'Unknown', orders: 0, orderValue: 0, payments: 0, value: 0, payouts: 0, payoutValue: 0 }); for (const o of orders) if (o.status !== 'rejected' && (month === 'all' || String(o.created || '').startsWith(month))) { const x = get(o.createdById, o.createdBy); x.orders++; x.orderValue = r2(x.orderValue + (o.total || 0)); } for (const p of inMonth) { const x = get(p.createdBy, p.createdByName); x.payments++; x.value = r2(x.value + p.amount); } for (const r of (await db.all('requests'))) if (r.kind === 'payout' && r.status !== 'rejected' && (month === 'all' || String(r.date || '').startsWith(month))) { const x = get(r.byId, r.by); x.payouts++; x.payoutValue = r2(x.payoutValue + (Number(r.amount) || 0)); } return Object.values(per).sort((a, b) => b.value - a.value || b.orders - a.orders); })(),
+      byPerson: await (async () => { const per = {}, get = (id, nm) => per[id || nm || '?'] || (per[id || nm || '?'] = { name: nm || 'Unknown', orders: 0, orderValue: 0, payments: 0, value: 0, payouts: 0, payoutValue: 0 }); for (const o of newOrd) { const x = get(o.createdById, o.createdBy); x.orders++; x.orderValue = r2(x.orderValue + (o.total || 0)); } for (const p of inMonth) { const x = get(p.createdBy, p.createdByName); x.payments++; x.value = r2(x.value + p.amount); } for (const r of (await db.all('requests'))) if (r.kind === 'payout' && r.status !== 'rejected' && (month === 'all' || String(r.date || '').startsWith(month))) { const x = get(r.byId, r.by); x.payouts++; x.payoutValue = r2(x.payoutValue + (Number(r.amount) || 0)); } return Object.values(per).sort((a, b) => b.value - a.value || b.orders - a.orders); })(),
       received: r2(cnt.reduce((s, p) => s + p.amount, 0)),
       receivedCash: r2(cnt.filter(p => p.mode === 'cash').reduce((s, p) => s + p.amount, 0)),
       receivedOnline: r2(cnt.filter(p => p.mode !== 'cash').reduce((s, p) => s + p.amount, 0)),
